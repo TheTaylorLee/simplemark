@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Simplemark</title>
+  <link id="page-icon" rel="icon" href="/static/default-icon.svg">
+  <link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="search-wrap">
+      <input id="search" type="search" placeholder="Search bookmarks..." autocomplete="off">
+      <button id="clear-search" aria-label="Clear search" title="Clear search">&times;</button>
+    </div>
+    <div class="actions">
+      <button id="add-bookmark-button" type="button" aria-label="Add bookmark" title="Add bookmark">
+        <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M7.5 3.75h9A1.75 1.75 0 0 1 18.25 5.5V21L12 17.4 5.75 21V5.5A1.75 1.75 0 0 1 7.5 3.75Z"/>
+          <path class="action-icon-plus" d="M12 8.5v5M9.5 11h5"/>
+        </svg>
+      </button>
+      <button id="add-folder-button" type="button" aria-label="Add folder" title="Add folder">
+        <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="M3.5 6.25c0-.97.78-1.75 1.75-1.75h4.2l2 2h7.3c.97 0 1.75.78 1.75 1.75v9.5c0 .97-.78 1.75-1.75 1.75H5.25c-.97 0-1.75-.78-1.75-1.75Z"/>
+          <path class="action-icon-plus" d="M12 9v6m-3-3h6"/>
+        </svg>
+      </button>
+      <button id="import-export-button" title="Import or export">Import / Export</button>
+      <button id="settings-button" title="Settings">Settings</button>
+    </div>
+  </header>
+  <main id="bookmark-shell">
+    <div id="bookmark-list" aria-live="polite"></div>
+  </main>
+
+  <div id="context-menu" class="context-menu" hidden>
+    <button data-action="add-bookmark">Add bookmark</button>
+    <button data-action="add-folder">Add folder</button>
+    <button data-action="edit">Edit</button>
+    <button data-action="delete">Delete</button>
+    <button data-action="move">Move</button>
+  </div>
+
+  <dialog id="node-dialog">
+    <form id="node-form">
+      <h2 id="node-dialog-title">Add</h2>
+      <label>Name<input id="node-name" required></label>
+      <label id="url-field">URL<input id="node-url" type="text"></label>
+      <label>Parent folder
+        <select id="node-parent"><option value="">Top level</option></select>
+      </label>
+      <label id="icon-field">Folder icon
+        <select id="node-icon">
+          <option value="/static/icons/folder.svg">Folder</option>
+          <option value="/static/icons/folder-open.svg">Folder open</option>
+          <option value="/static/icons/star.svg">Star</option>
+          <option value="/static/icons/bookmark.svg">Bookmark</option>
+          <option value="/static/icons/home.svg">Home</option>
+        </select>
+      </label>
+      <div class="dialog-actions"><button type="button" data-close>Cancel</button><button type="submit">Save</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="settings-dialog" class="settings-dialog">
+    <form id="settings-form">
+      <h2>Settings</h2>
+      <section>
+        <h3>Page background</h3>
+        <label>Background type
+          <select id="background-mode">
+            <option value="color">Color</option>
+            <option value="image">Image</option>
+          </select>
+        </label>
+        <div id="background-color-settings">
+          <label>Background color<input type="color" id="background-color"></label>
+        </div>
+        <div id="background-image-settings">
+          <label>Image opacity <span id="background-opacity-value"></span><input type="range" min="0" max="100" id="background-opacity"></label>
+          <label>Upload background<input type="file" id="background-upload" accept="image/*"></label>
+          <button type="button" id="upload-background">Upload</button>
+          <div id="background-grid" class="background-grid"></div>
+        </div>
+      </section>
+      <section>
+        <h3>Glass theme</h3>
+        <label><input type="checkbox" id="glass-enabled"> Enable glass blur</label>
+        <label>Blur amount <span id="glass-blur-value"></span><input type="range" min="0" max="40" id="glass-blur"></label>
+        <label>Glass color<input type="color" id="glass-color"></label>
+        <label>Glass opacity <span id="glass-opacity-value"></span><input type="range" min="0" max="100" id="glass-opacity"></label>
+      </section>
+      <section>
+        <h3>Text</h3>
+        <label>Bookmark text color<input type="color" id="bookmark-text-color"></label>
+        <label>Folder text color<input type="color" id="folder-text-color"></label>
+      </section>
+      <section>
+        <h3>Icons</h3>
+        <label>Upload default icon<input type="file" id="default-icon-upload" accept="image/*"></label>
+        <button type="button" id="upload-default-icon">Upload</button>
+        <p id="default-icon-preview"></p>
+        <label>Upload webpage tab icon<input type="file" id="web-icon-upload" accept="image/*,.ico"></label>
+        <button type="button" id="upload-web-icon">Upload webpage icon</button>
+        <p id="web-icon-preview"></p>
+      </section>
+      <div class="dialog-actions sticky-actions"><button type="button" data-close>Cancel</button><button type="submit">Save</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="import-dialog">
+    <form id="import-form">
+      <h2>Import / Export</h2>
+      <label>Chromium or Firefox bookmarks HTML<input type="file" id="import-file" accept=".html,text/html"></label>
+      <button type="button" id="import-button">Import</button>
+      <hr>
+      <button type="button" id="export-button">Export HTML</button>
+      <div class="dialog-actions"><button type="button" data-close>Close</button></div>
+    </form>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+services:
+  simplemark:
+    image: ghcr.io/thetaylorlee/simplemark:latest
+    container_name: simplemark
+    ports:
+      - "8090:8090"
+    environment:
+      HOST_URL: "${HOST_URL:-http://localhost:8090}"
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
