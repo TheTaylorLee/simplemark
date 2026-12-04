@@ -1,30 +1,63 @@
-# Task
-Create a docker container bookmark manager. It should provide a web page that allows the user to manage their bookmarks. The web page should use port 8090 and use http no https. Make this a github repository. Use alpine linux as the base image. For the webpage choose the lightest framework that supports the styling criteria.
+# Agent Guide
 
-# Styling
-- Nesting of bookmarks should be visually represented with indentation and/or lines connecting parent and child bookmarks. [Example](https://lh3.googleusercontent.com/FiixbMaK3IcFd-9umPVF-I7usdbph3Cz4Us8Jc_32hE_rvzIuJOtrKCVHTiC19gQOHOsMNHGOt50DJM0UGcZhpB_cVs=s1280-w1280-h800)
-- I do not want any web page previews of the bookmarks. I want a simple list of bookmarks with the ability to click on them to open them in a new tab.
-- Download and store favicon for each bookmark and display it next to the bookmark name. If a favicon is not available, display a default icon.
-    - Store the favicon in structured folders matching that of the bookmark structure. If a bookmark moves or is renamed so should the stored favicon.
-- Import and export of bookmarks should be done using a button in the top right of the web page
-- Next to the import/export button there should be a button to add a new bookmark or folder. When clicked it should show a form to enter the name and url of the bookmark or name of the folder. The form should have a dropdown to select the parent folder for the new bookmark or folder. The form should have a save and cancel button.
-- Top center of the page there should be a search box to filter the bookmarks by name. On page load focus should be on the search box. The search box should have a clear button to clear the search box and show all bookmarks again. The clear button should be an x and should be inside the search box on the right side. The search box should have a placeholder text of "Search bookmarks..."
-- Right clicking a folder or bookmark should show a context menu with options to add, edit, delete, and move the bookmark or folder.
-- Support importing background images for the web page. The background image should be stored in a folder and the user should be able to select the background image from preview page showing thumbnails of the backgrounds in the settings page. Support setting background opacity and deleting unwanted background. The settings page should be accessible from a button in the top right of the web page next to the import/export button. The settings page should have a save and cancel button. The settings page should also have an option to change the default icon for bookmarks without favicons.
-- When no background is provided, the background should be a gradient from black to grey going from top left to bottom right. There should be an option in settings to choose a background color.
-- In settings include an option to enable a background blur effect behind bookmarks and folder. This is seperate from the web page background and is it's own element. Allow choosing the blur amount and color. Make it a glass theme. The glass theme should have a blur effect behind the bookmarks and folders. The glass theme should have a color picker to choose the color of the glass. The glass theme should have an opacity slider to choose the opacity of the glass. The glass theme should have a save and cancel button. Allow setting the transparency of the this section.
-- In the settings menu section out settings based on their function.
-- If bookmarks and folders exceed the height of the page, the bookmarks and folders should be scrollable. The scroll bar should be hidden and only appear when scrolling. The scroll bar should be a thin black line.
-- Settings should have a similar scrollbar as the bookmarks and folders section. The settings should be scrollable if they exceed the height of the page.
-- Settings should have a solid background color with a slight opacity. The settings background should be a different color than the web page background. The settings background should have a slight blur effect behind it.
-- Text for bookmarks and folders should be white by default, but there should be an option in settings to change the text color. The text color should be changeable for bookmarks and folders separately.
-- Provide a set of choice for the book mark folder icons. Allow uploading a custom icon, but also provide a selection of default icons to choose from.
-- Should allow dragging and dropping of bookmarks to reorder them.
+## Project
 
-# Priority Items
-- Settings and bookmarks should be stored in a sqlite database. Images and icons should have their own folders. The database, icons, and background images should be in a bind mounted folder so that it can be backed up and restored easily.
-- Left clicking a bookmark should open it in a new tab.
-- Must support html import and export for bookmarks.
-    - Needs to support chromium and firefox bookmarks html files for import and export.
-- Must be a single container.
-- should accept an environment variable for the host_url
+Simplemark is a single-container bookmark manager. The server is Go 1.23, the
+frontend is plain JavaScript and CSS, and the runtime image is Alpine Linux.
+Keep the frontend dependency-free and the runtime lightweight.
+
+## Project layout
+
+- `app.go` contains the HTTP server, JSON APIs, BadgerDB store, import/export,
+  bookmark favicon retrieval, and search-site icon caching.
+- `templates/index.html` defines the page and dialogs.
+- `static/app.js` handles the bookmark tree, search, settings, keyboard
+  navigation, and drag-and-drop.
+- `static/app.css` contains page and interaction styling.
+- `static/default-icon.svg` is the project favicon and the default bookmark
+  fallback icon.
+- `docker-compose.yml` deploys the published `latest` image on port 8090.
+
+## Persistent data and runtime
+
+- The application serves plain HTTP on port `8090`.
+- `HOST_URL` defaults the home button destination; the user can override it in
+  **Settings → General**.
+- `/data` is the persistent bind-mounted directory. BadgerDB is stored in
+  `/data/badger`; favicon, custom icon, search-site icon, and background assets
+  are stored in their respective subdirectories.
+- Preserve `/data` when rebuilding or replacing the container. Do not delete
+  user data as part of routine development or testing.
+- BadgerDB is intentional; do not reintroduce SQLite or data migrations unless
+  explicitly requested.
+
+## Behavior to preserve
+
+- Bookmarks and folders remain hierarchical in storage and export. A single
+  top-level folder is shown and starts expanded.
+- Bookmark links open in a new tab. Search-site URLs use `%s` as the query
+  placeholder; enabled sites are URL-sorted and exactly one enabled site is
+  selected as default when any are enabled. Google is the initial default.
+- Search-site favicon requests are limited to configured enabled sites and
+  cached in `/data/search-icons`.
+- Drag-and-drop supports ordering and moving nodes. Show users whether a drop
+  will place an item before, after, or inside a folder.
+- Import/export uses Netscape bookmark HTML compatible with Chromium and
+  Firefox; preserve the stored folder hierarchy in exports.
+- The default bookmark icon and browser-tab icon can be reset to the project
+  SVG. Respect the separate General, Appearance, and Search settings tabs.
+
+## Development and validation
+
+Run focused checks after changing related code:
+
+```sh
+go test ./...
+node --check static/app.js
+git diff --check
+docker build -t simplemark:test .
+```
+
+Keep the Go API, settings form, and frontend payloads consistent. Add focused
+tests for new backend behavior, update this guide and the README when behavior
+or deployment changes, and avoid unrelated edits.

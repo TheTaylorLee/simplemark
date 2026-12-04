@@ -4,19 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Simplemark</title>
-  <link id="page-icon" rel="icon" href="/static/default-icon.svg">
+  <link id="page-icon" rel="icon" href="/static/default-icon.svg?v=2">
   <link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
   <header class="topbar">
-    <a id="home-button" class="home-button" aria-label="Home" title="Home" href="/">
+    <a id="home-button" class="home-button" aria-label="Home" title="Home" href="/" target="_blank" rel="noopener">
       <svg class="home-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
         <path d="m3 10.5 9-7.25 9 7.25M5.5 9v11h13V9M9.5 20v-6h5v6"/>
       </svg>
     </a>
     <div class="search-wrap">
-      <input id="search" type="search" placeholder="Search bookmarks..." autocomplete="off">
-      <button id="clear-search" aria-label="Clear search" title="Clear search">&times;</button>
+      <input id="search" type="search" placeholder="Search..." autocomplete="off">
+      <button id="clear-search" aria-label="Clear search" title="Clear search" hidden>&times;</button>
       <div id="search-site-row" class="search-site-row" aria-label="Search other sites" hidden></div>
     </div>
     <div class="actions">
@@ -73,14 +73,17 @@
     <form id="settings-form">
       <h2>Settings</h2>
       <nav class="settings-tabs" role="tablist" aria-label="Settings categories">
-        <button type="button" role="tab" aria-selected="true" data-settings-tab="appearance">Appearance</button>
+        <button type="button" role="tab" aria-selected="true" data-settings-tab="general">General</button>
+        <button type="button" role="tab" aria-selected="false" data-settings-tab="appearance">Appearance</button>
         <button type="button" role="tab" aria-selected="false" data-settings-tab="search">Search</button>
       </nav>
-      <div id="appearance-settings-panel" class="settings-panel" role="tabpanel">
+      <div id="general-settings-panel" class="settings-panel" role="tabpanel">
         <section>
           <h3>Navigation</h3>
           <label>Home button URL<input id="home-url" type="url" required></label>
         </section>
+      </div>
+      <div id="appearance-settings-panel" class="settings-panel" role="tabpanel" hidden>
         <section>
           <h3>Page background</h3>
           <label>Background type
@@ -116,9 +119,11 @@
           <label>Upload default icon<input type="file" id="default-icon-upload" accept="image/*"></label>
           <button type="button" id="upload-default-icon">Upload</button>
           <p id="default-icon-preview"></p>
+          <button type="button" id="reset-default-icon">Use project default icon</button>
           <label>Upload webpage tab icon<input type="file" id="web-icon-upload" accept="image/*,.ico"></label>
           <button type="button" id="upload-web-icon">Upload webpage icon</button>
           <p id="web-icon-preview"></p>
+          <button type="button" id="reset-web-icon">Use project default tab icon</button>
         </section>
       </div>
       <div id="search-settings-panel" class="settings-panel" role="tabpanel" hidden>

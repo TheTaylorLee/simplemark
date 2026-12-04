@@ -2,11 +2,14 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -16,6 +19,8 @@ func TestRefreshMissingFaviconsStoresDeclaredIcon(t *testing.T) {
 	iconBody := append([]byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a}, make([]byte, 504)...)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/":
+			fmt.Fprint(w, `<html><head><link rel="icon" href="/assets/site-icon"></head></html>`)
 		case "/page":
 			fmt.Fprint(w, `<html><head><base href="/assets/"><link rel="icon" href="site-icon"></head></html>`)
 		case "/assets/site-icon":
@@ -28,9 +33,10 @@ func TestRefreshMissingFaviconsStoresDeclaredIcon(t *testing.T) {
 	}))
 	defer server.Close()
 
-	oldStore, oldDataDir, oldFaviconDir := appStore, dataDir, faviconDir
+	oldStore, oldDataDir, oldFaviconDir, oldSearchIconDir := appStore, dataDir, faviconDir, searchIconDir
 	dataDir = t.TempDir()
 	faviconDir = filepath.Join(dataDir, "favicons")
+	searchIconDir = filepath.Join(dataDir, "search-icons")
 	if err := os.MkdirAll(faviconDir, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -41,12 +47,17 @@ func TestRefreshMissingFaviconsStoresDeclaredIcon(t *testing.T) {
 	appStore = store
 	t.Cleanup(func() {
 		_ = store.db.Close()
-		appStore, dataDir, faviconDir = oldStore, oldDataDir, oldFaviconDir
+		appStore, dataDir, faviconDir, searchIconDir = oldStore, oldDataDir, oldFaviconDir, oldSearchIconDir
 	})
 
+	searchSites, err := json.Marshal([]SearchSite{{URL: server.URL + "/?q=%s", Enabled: true, Default: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := appStore.Update(func(state *AppState) error {
 		state.Nodes[1] = Node{ID: 1, Kind: "bookmark", Name: "Example", URL: server.URL + "/page"}
 		state.NextID = 2
+		state.Settings["search_sites"] = string(searchSites)
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -68,6 +79,25 @@ func TestRefreshMissingFaviconsStoresDeclaredIcon(t *testing.T) {
 	if !bytes.Equal(stored, iconBody) {
 		t.Fatal("stored favicon does not match the downloaded image")
 	}
+
+	iconURL := "/api/search-site-icon?origin=" + url.QueryEscape(server.URL)
+	response := httptest.NewRecorder()
+	searchSiteIconHandler(response, httptest.NewRequest(http.MethodGet, iconURL, nil))
+	if response.Code != http.StatusOK || !bytes.Equal(response.Body.Bytes(), iconBody) {
+		t.Fatalf("search icon endpoint returned %d and %d bytes", response.Code, response.Body.Len())
+	}
+	requestsAfterFirstFetch := iconRequests.Load()
+	response = httptest.NewRecorder()
+	searchSiteIconHandler(response, httptest.NewRequest(http.MethodGet, iconURL, nil))
+	if response.Code != http.StatusOK || iconRequests.Load() != requestsAfterFirstFetch {
+		t.Fatal("search icon endpoint did not serve its cached icon")
+	}
+	response = httptest.NewRecorder()
+	searchSiteIconHandler(response, httptest.NewRequest(http.MethodGet,
+		"/api/search-site-icon?origin="+url.QueryEscape("https://not-enabled.example"), nil))
+	if response.Code != http.StatusNotFound {
+		t.Fatalf("expected unconfigured search icon origin to be rejected, got %d", response.Code)
+	}
 }
 
 func TestDefaultSettingsUseHostURLAndProvideSearchSites(t *testing.T) {
@@ -83,6 +113,31 @@ func TestDefaultSettingsUseHostURLAndProvideSearchSites(t *testing.T) {
 	if len(sites) != 3 {
 		t.Fatalf("expected 3 unique default search sites, got %d", len(sites))
 	}
+	defaults := 0
+	for _, site := range sites {
+		if site.Default {
+			defaults++
+			if site.URL != "https://www.google.com/search?q=%s" {
+				t.Fatalf("expected Google to be the default search site, got %q", site.URL)
+			}
+		}
+	}
+	if defaults != 1 {
+		t.Fatalf("expected exactly one default search site, got %d", defaults)
+	}
+}
+
+func TestSetDefaultsUpdatesLegacyChatGPTSearchURL(t *testing.T) {
+	state := defaultState()
+	state.Settings["search_sites"] = `[{"url":"https://chat.openai.com/?q=%s&hints=reason,search","enabled":true},{"url":"https://www.google.com/search?q=%s","enabled":true}]`
+	setDefaults(&state)
+	sites, err := parseSearchSites(state.Settings["search_sites"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sites[0].URL != "https://chatgpt.com/?q=%s&hints=reason,search" {
+		t.Fatalf("legacy ChatGPT template was not updated: %q", sites[0].URL)
+	}
 }
 
 func TestParseSearchSitesRequiresHTTPSTemplateWithPlaceholder(t *testing.T) {
@@ -92,10 +147,26 @@ func TestParseSearchSitesRequiresHTTPSTemplateWithPlaceholder(t *testing.T) {
 	for _, invalid := range []string{
 		`[{"url":"https://example.com/search?q=test","enabled":true}]`,
 		`[{"url":"javascript:alert(%s)","enabled":true}]`,
+		`[{"url":"https://one.example/?q=%s","enabled":true,"default":true},{"url":"https://two.example/?q=%s","enabled":true,"default":true}]`,
+		`[{"url":"https://example.com/?q=%s","enabled":false,"default":true}]`,
 		`null`,
 	} {
 		if _, err := parseSearchSites(invalid); err == nil {
 			t.Errorf("expected invalid search sites to be rejected: %s", invalid)
 		}
+	}
+}
+
+func TestExportPreservesSingleRootFolder(t *testing.T) {
+	rootID := int64(1)
+	state := AppState{
+		Nodes: map[int64]Node{
+			1: {ID: 1, Kind: "folder", Name: "Favorites"},
+			2: {ID: 2, ParentID: &rootID, Kind: "bookmark", Name: "Example", URL: "https://example.com"},
+		},
+	}
+	output := strings.Join(exportNodes(state, nil, 1), "\n")
+	if !strings.Contains(output, "<H3>Favorites</H3>") || !strings.Contains(output, `HREF="https://example.com">Example</A>`) {
+		t.Fatalf("export did not retain the root folder and nested bookmark: %s", output)
 	}
 }

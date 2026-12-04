@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,7 +29,8 @@ import (
 const nodeKeyPrefix = "node:"
 const settingKeyPrefix = "setting:"
 const nextIDKey = "meta:next-id"
-const defaultSearchSites = `[{"url":"https://chat.openai.com/?q=%s&hints=reason,search","enabled":true},{"url":"https://claude.ai/new?q=%s","enabled":true},{"url":"https://www.google.com/search?q=%s","enabled":true}]`
+const defaultSearchSites = `[{"url":"https://chatgpt.com/?q=%s&hints=reason,search","enabled":true,"default":false},{"url":"https://claude.ai/new?q=%s","enabled":true,"default":false},{"url":"https://www.google.com/search?q=%s","enabled":true,"default":true}]`
+const legacyChatGPTSearchURL = "https://chat.openai.com/?q=%s&hints=reason,search"
 
 type Node struct {
 	ID        int64  `json:"id"`
@@ -45,6 +48,7 @@ type Settings map[string]string
 type SearchSite struct {
 	URL     string `json:"url"`
 	Enabled bool   `json:"enabled"`
+	Default bool   `json:"default"`
 }
 
 type AppState struct {
@@ -60,7 +64,8 @@ type Store struct {
 }
 
 var appStore *Store
-var dataDir, faviconDir, backgroundDir, iconDir string
+var dataDir, faviconDir, backgroundDir, iconDir, searchIconDir string
+var searchIconMu sync.Mutex
 
 func env(key, fallback string) string {
 	if value := os.Getenv(key); value != "" {
@@ -252,6 +257,16 @@ func setDefaults(state *AppState) {
 			state.Settings[key] = value
 		}
 	}
+	if sites, err := parseSearchSites(state.Settings["search_sites"]); err == nil {
+		for index := range sites {
+			if sites[index].URL == legacyChatGPTSearchURL {
+				sites[index].URL = "https://chatgpt.com/?q=%s&hints=reason,search"
+			}
+		}
+		if serialized, err := json.Marshal(sites); err == nil {
+			state.Settings["search_sites"] = string(serialized)
+		}
+	}
 	for id, node := range state.Nodes {
 		if node.ID == 0 {
 			node.ID = id
@@ -268,7 +283,8 @@ func main() {
 	faviconDir = filepath.Join(dataDir, "favicons")
 	backgroundDir = filepath.Join(dataDir, "backgrounds")
 	iconDir = filepath.Join(dataDir, "icons")
-	for _, directory := range []string{dataDir, faviconDir, backgroundDir, iconDir} {
+	searchIconDir = filepath.Join(dataDir, "search-icons")
+	for _, directory := range []string{dataDir, faviconDir, backgroundDir, iconDir, searchIconDir} {
 		if err := os.MkdirAll(directory, 0755); err != nil {
 			log.Fatal(err)
 		}
@@ -286,6 +302,7 @@ func main() {
 	mux.HandleFunc("/api/nodes/reorder", reorderHandler)
 	mux.HandleFunc("/api/nodes/", nodeHandler)
 	mux.HandleFunc("/api/settings", settingsHandler)
+	mux.HandleFunc("/api/search-site-icon", searchSiteIconHandler)
 	mux.HandleFunc("/api/backgrounds", backgroundListHandler)
 	mux.HandleFunc("/api/backgrounds/", backgroundHandler)
 	mux.HandleFunc("/api/icons", iconUploadHandler)
@@ -777,18 +794,19 @@ func faviconRequest(ctx context.Context, client *http.Client, target, referer, a
 	if err != nil {
 		return nil, err
 	}
-	request.Header.Set("User-Agent", "Simplemark/1.0 (bookmark favicon fetch)")
+	request.Header.Set("User-Agent", "Mozilla/5.0 (compatible; Simplemark/1.0; +https://github.com/thetaylorlee/simplemark)")
 	request.Header.Set("Accept", accept)
+	request.Header.Set("Accept-Language", "en-US,en;q=0.9")
 	if referer != "" {
 		request.Header.Set("Referer", referer)
 	}
 	return client.Do(request)
 }
 
-func refreshFavicon(id int64, rawURL string) error {
+func fetchFavicon(rawURL string) ([]byte, string, error) {
 	parsed, err := url.Parse(rawURL)
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-		return errors.New("bookmark URL must use http or https")
+		return nil, "", errors.New("favicon URL must use http or https")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -822,39 +840,47 @@ func refreshFavicon(id int64, rawURL string) error {
 			readErr != nil || len(body) == 0 || !faviconImage(contentType, body) {
 			continue
 		}
-		var oldPath string
-		err := appStore.Update(func(state *AppState) error {
-			node, exists := state.Nodes[id]
-			if !exists || node.Kind != "bookmark" || node.URL != rawURL {
-				return errors.New("bookmark changed while refreshing its favicon")
-			}
-			oldPath = storedFilePath(node.Favicon)
-			destination := faviconPath(*state, node, faviconExtension(faviconMediaType(contentType, body), candidate))
-			if err := os.MkdirAll(filepath.Dir(destination), 0755); err != nil {
-				return err
-			}
-			if err := os.WriteFile(destination, body, 0644); err != nil {
-				return err
-			}
-			relative, err := filepath.Rel(dataDir, destination)
-			if err != nil {
-				return err
-			}
-			node.Favicon = "/" + filepath.ToSlash(relative)
-			state.Nodes[id] = node
-			return nil
-		})
+		return body, faviconExtension(faviconMediaType(contentType, body), candidate), nil
+	}
+	return nil, "", errors.New("no favicon found")
+}
+
+func refreshFavicon(id int64, rawURL string) error {
+	body, extension, err := fetchFavicon(rawURL)
+	if err != nil {
+		return err
+	}
+	var oldPath string
+	err = appStore.Update(func(state *AppState) error {
+		node, exists := state.Nodes[id]
+		if !exists || node.Kind != "bookmark" || node.URL != rawURL {
+			return errors.New("bookmark changed while refreshing its favicon")
+		}
+		oldPath = storedFilePath(node.Favicon)
+		destination := faviconPath(*state, node, extension)
+		if err := os.MkdirAll(filepath.Dir(destination), 0755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(destination, body, 0644); err != nil {
+			return err
+		}
+		relative, err := filepath.Rel(dataDir, destination)
 		if err != nil {
 			return err
 		}
-		current, _ := appStore.Node(id)
-		newPath := storedFilePath(current.Favicon)
-		if oldPath != "" && oldPath != newPath {
-			_ = os.Remove(oldPath)
-		}
+		node.Favicon = "/" + filepath.ToSlash(relative)
+		state.Nodes[id] = node
 		return nil
+	})
+	if err != nil {
+		return err
 	}
-	return errors.New("no favicon found")
+	current, _ := appStore.Node(id)
+	newPath := storedFilePath(current.Favicon)
+	if oldPath != "" && oldPath != newPath {
+		_ = os.Remove(oldPath)
+	}
+	return nil
 }
 
 func refreshMissingFavicons() {
@@ -1039,6 +1065,7 @@ func parseSearchSites(raw string) ([]SearchSite, error) {
 	if err := json.Unmarshal([]byte(raw), &sites); err != nil || sites == nil {
 		return nil, errors.New("Search sites must be a JSON array")
 	}
+	defaultIndex := -1
 	for index := range sites {
 		template := strings.TrimSpace(sites[index].URL)
 		if !strings.Contains(template, "%s") {
@@ -1049,8 +1076,92 @@ func parseSearchSites(raw string) ([]SearchSite, error) {
 			return nil, errors.New("Each search URL must be an absolute HTTP or HTTPS URL")
 		}
 		sites[index].URL = template
+		if sites[index].Default {
+			if !sites[index].Enabled || defaultIndex >= 0 {
+				return nil, errors.New("Choose one enabled search site as the default")
+			}
+			defaultIndex = index
+		}
+	}
+	if defaultIndex < 0 {
+		for index, site := range sites {
+			if !site.Enabled {
+				continue
+			}
+			parsed, _ := url.Parse(strings.ReplaceAll(site.URL, "%s", "simplemark-query"))
+			if strings.EqualFold(parsed.Hostname(), "www.google.com") || strings.EqualFold(parsed.Hostname(), "google.com") {
+				defaultIndex = index
+				break
+			}
+			if defaultIndex < 0 {
+				defaultIndex = index
+			}
+		}
+		if defaultIndex >= 0 {
+			sites[defaultIndex].Default = true
+		}
 	}
 	return sites, nil
+}
+
+func searchSiteIconHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		jsonOut(w, http.StatusMethodNotAllowed, map[string]string{"error": "Method not allowed"})
+		return
+	}
+	target, err := url.Parse(strings.TrimSpace(r.URL.Query().Get("origin")))
+	if err != nil || (target.Scheme != "http" && target.Scheme != "https") || target.Host == "" ||
+		target.User != nil || (target.Path != "" && target.Path != "/") || target.RawQuery != "" || target.Fragment != "" {
+		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Invalid search site origin"})
+		return
+	}
+	origin := strings.ToLower(target.Scheme + "://" + target.Host)
+	sites, err := parseSearchSites(appStore.Snapshot().Settings["search_sites"])
+	if err != nil {
+		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	allowed := false
+	for _, site := range sites {
+		if !site.Enabled {
+			continue
+		}
+		siteURL, _ := url.Parse(strings.ReplaceAll(site.URL, "%s", "simplemark-query"))
+		if strings.EqualFold(siteURL.Scheme+"://"+siteURL.Host, origin) {
+			allowed = true
+			break
+		}
+	}
+	if !allowed {
+		jsonOut(w, http.StatusNotFound, map[string]string{"error": "Search site is not enabled"})
+		return
+	}
+
+	hash := sha256.Sum256([]byte(origin))
+	cachePrefix := filepath.Join(searchIconDir, hex.EncodeToString(hash[:]))
+	searchIconMu.Lock()
+	defer searchIconMu.Unlock()
+	if matches, err := filepath.Glob(cachePrefix + ".*"); err == nil && len(matches) > 0 {
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+		http.ServeFile(w, r, matches[0])
+		return
+	}
+	body, extension, err := fetchFavicon(origin + "/")
+	if err != nil {
+		jsonOut(w, http.StatusNotFound, map[string]string{"error": "Could not retrieve search site icon"})
+		return
+	}
+	if err := os.MkdirAll(searchIconDir, 0755); err != nil {
+		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	filename := cachePrefix + extension
+	if err := os.WriteFile(filename, body, 0644); err != nil {
+		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	http.ServeFile(w, r, filename)
 }
 
 func backgroundListHandler(w http.ResponseWriter, r *http.Request) {

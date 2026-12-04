@@ -6,6 +6,7 @@ let editingNodeId = null;
 let editingKind = "bookmark";
 let initialFolderExpansionSet = false;
 const expandedByParent = new Map();
+const BUILTIN_ICON_URL = "/static/default-icon.svg?v=2";
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -34,14 +35,15 @@ function applySettings() {
   const useImage = settings.background_mode === "image" && Boolean(settings.background);
   document.body.classList.toggle("custom-background", useImage);
   if (useImage) document.body.style.setProperty("--page-image", `url("/backgrounds/${encodeURIComponent(settings.background)}")`);
-  $("#page-icon").href = settings.web_icon || "/static/default-icon.svg";
+  $("#page-icon").href = settings.web_icon || BUILTIN_ICON_URL;
   $("#home-button").href = settings.home_url || "/";
   $("#bookmark-list").classList.toggle("no-glass", settings.glass_enabled !== "true");
 }
 
 function parseSearchSites(raw) {
   const parsed = JSON.parse(raw || "[]");
-  if (!Array.isArray(parsed) || parsed.some(site => !site || typeof site.url !== "string" || typeof site.enabled !== "boolean")) {
+  if (!Array.isArray(parsed) || parsed.some(site => !site || typeof site.url !== "string" ||
+      typeof site.enabled !== "boolean" || typeof site.default !== "boolean")) {
     throw new Error("Saved search site settings are invalid.");
   }
   return parsed;
@@ -79,6 +81,7 @@ function render() {
   const query = $("#search").value.trim().toLowerCase();
   const list = $("#bookmark-list");
   list.innerHTML = "";
+  $("#clear-search").hidden = $("#search").value.length === 0;
   renderSearchSiteLinks();
   if (!nodes.length) {
     list.innerHTML = '<div class="tree-row">No bookmarks yet. Use + to add one.</div>';
@@ -111,9 +114,34 @@ function renderSearchSiteLinks() {
     button.onclick = () => {
       window.open(site.url.replaceAll("%s", encodeURIComponent(query)), "_blank", "noopener,noreferrer");
     };
+    button.addEventListener("keydown", event => {
+      const buttons = [...row.querySelectorAll(".search-site-button")];
+      const index = buttons.indexOf(button);
+      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        event.preventDefault();
+        const direction = event.key === "ArrowRight" ? 1 : -1;
+        buttons[(index + direction + buttons.length) % buttons.length]?.focus();
+      } else if (event.key === "ArrowDown") {
+        const firstBookmark = $("#bookmark-list .bookmark-link");
+        if (firstBookmark) {
+          event.preventDefault();
+          firstBookmark.focus();
+        }
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        $("#search").focus();
+      }
+    });
     const icon = document.createElement("img");
     icon.alt = "";
-    const candidates = [`${origin}/favicon.ico`, `${origin}/favicon.png`, `${origin}/apple-touch-icon.png`, "/static/default-icon.svg"];
+    const candidates = [
+      `/api/search-site-icon?origin=${encodeURIComponent(origin)}`,
+      `${origin}/favicon.ico`,
+      `${origin}/favicon.svg`,
+      `${origin}/favicon.png`,
+      `${origin}/apple-touch-icon.png`,
+      BUILTIN_ICON_URL,
+    ];
     let candidateIndex = 0;
     icon.src = candidates[candidateIndex];
     icon.onerror = () => {
@@ -142,7 +170,11 @@ function renderNode(node, depth, query) {
   row.addEventListener("dragstart", dragStart);
   row.addEventListener("dragover", dragOver);
   row.addEventListener("drop", dropNode);
-  row.addEventListener("dragend", () => document.querySelectorAll(".drop-target").forEach(el => el.classList.remove("drop-target")));
+  row.addEventListener("dragend", event => {
+    event.currentTarget.classList.remove("dragging");
+    clearDropIndicators();
+    draggedId = null;
+  });
 
   if (node.kind === "folder") {
     row.classList.add("folder-row");
@@ -175,8 +207,8 @@ function renderNode(node, depth, query) {
     row.classList.add("bookmark-row");
     const favicon = document.createElement("img");
     favicon.className = "node-favicon";
-    favicon.src = node.favicon || settings.default_icon || "/static/default-icon.svg";
-    favicon.onerror = () => { favicon.src = "/static/default-icon.svg"; };
+    favicon.src = node.favicon || settings.default_icon || BUILTIN_ICON_URL;
+    favicon.onerror = () => { favicon.src = BUILTIN_ICON_URL; };
     row.appendChild(favicon);
     const link = document.createElement("a");
     link.className = "bookmark-link";
@@ -184,6 +216,22 @@ function renderNode(node, depth, query) {
     link.target = "_blank";
     link.rel = "noopener";
     link.textContent = node.name;
+    link.addEventListener("keydown", event => {
+      const bookmarks = [...document.querySelectorAll("#bookmark-list .bookmark-link")];
+      const index = bookmarks.indexOf(link);
+      if (event.key === "ArrowDown" && index < bookmarks.length - 1) {
+        event.preventDefault();
+        bookmarks[index + 1].focus();
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        if (index > 0) {
+          bookmarks[index - 1].focus();
+        } else {
+          const searchButtons = $("#search-site-row").querySelectorAll(".search-site-button");
+          (searchButtons[searchButtons.length - 1] || $("#search")).focus();
+        }
+      }
+    });
     const refresh = () => {
       api(`/api/nodes/${node.id}/favicon`, { method: "POST" })
         .then(() => load())
@@ -262,14 +310,22 @@ $("#context-menu").addEventListener("click", async event => {
 function fillParentOptions(selected = "") {
   const select = $("#node-parent");
   select.innerHTML = '<option value="">Top level</option>';
-  for (const folder of nodes.filter(node => node.kind === "folder")) {
-    if (editingNodeId && (folder.id === editingNodeId || isDescendant(folder.id, editingNodeId))) continue;
-    const option = document.createElement("option");
-    option.value = folder.id;
-    option.textContent = folder.name;
-    select.appendChild(option);
+  const appendFolders = (parentId, depth) => {
+    for (const folder of childrenOf(parentId).filter(node => node.kind === "folder")) {
+      if (editingNodeId && (folder.id === editingNodeId || isDescendant(folder.id, editingNodeId))) continue;
+      const option = document.createElement("option");
+      option.value = folder.id;
+      option.textContent = `${"\u00a0\u00a0".repeat(depth)}${folder.name}`;
+      select.appendChild(option);
+      appendFolders(folder.id, depth + 1);
+    }
+  };
+  appendFolders(null, 0);
+  if (selected === null) {
+    select.value = "";
+  } else {
+    select.value = String(selected ?? "");
   }
-  select.value = selected === null ? "" : String(selected ?? "");
 }
 
 function isDescendant(folderId, nodeId) {
@@ -334,23 +390,120 @@ document.querySelectorAll("[data-close]").forEach(button => button.onclick = asy
 });
 
 let draggedId = null;
-function dragStart(event) { draggedId = Number(event.currentTarget.dataset.id); event.dataTransfer.effectAllowed = "move"; event.currentTarget.classList.add("dragging"); }
-function dragOver(event) { event.preventDefault(); event.currentTarget.classList.add("drop-target"); }
+function dragStart(event) {
+  draggedId = Number(event.currentTarget.dataset.id);
+  event.dataTransfer.effectAllowed = "move";
+  event.dataTransfer.setData("text/plain", String(draggedId));
+  event.currentTarget.classList.add("dragging");
+}
+
+function dropPlacement(row, event) {
+  const target = nodes.find(node => node.id === Number(row.dataset.id));
+  if (!target) return null;
+  const bounds = row.getBoundingClientRect();
+  const fraction = (event.clientY - bounds.top) / bounds.height;
+  if (target.kind === "folder" && fraction >= 0.25 && fraction <= 0.75) return "inside";
+  return fraction < 0.5 ? "before" : "after";
+}
+
+function clearDropIndicators() {
+  document.querySelectorAll(".drop-target, .drop-before, .drop-after, .drop-inside").forEach(row => {
+    row.classList.remove("drop-target", "drop-before", "drop-after", "drop-inside");
+  });
+}
+
+function dragOver(event) {
+  event.preventDefault();
+  const row = event.currentTarget;
+  if (!draggedId || Number(row.dataset.id) === draggedId) return;
+  clearDropIndicators();
+  const placement = dropPlacement(row, event);
+  if (!placement) return;
+  row.classList.add("drop-target", `drop-${placement}`);
+  event.dataTransfer.dropEffect = "move";
+}
+
 async function dropNode(event) {
   event.preventDefault();
+  const dragged = nodes.find(node => node.id === draggedId);
   const target = nodes.find(node => node.id === Number(event.currentTarget.dataset.id));
-  document.querySelectorAll(".drop-target").forEach(el => el.classList.remove("drop-target"));
-  if (!target || !draggedId) return;
-  const parentId = target.kind === "folder" ? target.id : target.parentId;
-  const siblings = childrenOf(parentId).filter(node => node.id !== draggedId);
-  const targetIndex = siblings.findIndex(node => node.id === target.id);
-  siblings.splice(targetIndex + (target.kind === "bookmark" ? 1 : 0), 0, nodes.find(node => node.id === draggedId));
-  await api("/api/nodes/reorder", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({parentId, ids:siblings.map(node => node.id)}) });
-  draggedId = null;
-  await load();
+  const placement = dropPlacement(event.currentTarget, event);
+  clearDropIndicators();
+  if (!dragged || !target || dragged.id === target.id || !placement) return;
+
+  const parentId = placement === "inside" ? target.id : target.parentId;
+  if (dragged.kind === "folder" &&
+      (parentId === dragged.id || (parentId !== null && isDescendant(parentId, dragged.id)))) return;
+
+  const siblings = childrenOf(parentId).filter(node => node.id !== dragged.id);
+  let insertionIndex = siblings.length;
+  if (placement !== "inside") {
+    const targetIndex = siblings.findIndex(node => node.id === target.id);
+    if (targetIndex < 0) return;
+    insertionIndex = targetIndex + (placement === "after" ? 1 : 0);
+  }
+  siblings.splice(insertionIndex, 0, dragged);
+  try {
+    await api("/api/nodes/reorder", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({ parentId, ids: siblings.map(node => node.id) }),
+    });
+    await load();
+  } catch (error) {
+    alert(error.message);
+  }
 }
 
 $("#search").addEventListener("input", render);
+document.addEventListener("keydown", event => {
+  if ($("#settings-dialog").open || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+  const search = $("#search");
+  if (event.target === search) return;
+  const target = event.target;
+  if (target instanceof Element && target.closest("input, textarea, select, [contenteditable='true']")) return;
+
+  if (event.key === "Backspace") {
+    event.preventDefault();
+    search.value = search.value.slice(0, -1);
+  } else if (Array.from(event.key).length === 1 && event.key >= " ") {
+    event.preventDefault();
+    search.value += event.key;
+  } else {
+    return;
+  }
+  search.focus();
+  search.setSelectionRange(search.value.length, search.value.length);
+  render();
+}, true);
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || !$("#search").value) return;
+  const target = event.target;
+  const inSearchResults = target instanceof Element && target.closest("#search-site-row, #bookmark-list");
+  if (target !== $("#search") && !inSearchResults) return;
+  event.preventDefault();
+  $("#search").value = "";
+  $("#search").focus();
+  render();
+});
+$("#search").addEventListener("keydown", event => {
+  if (event.key === "ArrowDown") {
+    const firstSearchSite = $("#search-site-row .search-site-button");
+    const firstBookmark = $("#bookmark-list .bookmark-link");
+    const target = firstSearchSite || firstBookmark;
+    if (target) {
+      event.preventDefault();
+      target.focus();
+    }
+    return;
+  }
+  if (event.key !== "Enter") return;
+  const query = $("#search").value.trim();
+  const site = searchSites.find(item => item.enabled && item.default);
+  if (!query || !site) return;
+  event.preventDefault();
+  window.open(site.url.replaceAll("%s", encodeURIComponent(query)), "_blank", "noopener,noreferrer");
+});
 $("#clear-search").onclick = () => { $("#search").value = ""; $("#search").focus(); render(); };
 window.addEventListener("DOMContentLoaded", () => $("#search").focus());
 
@@ -394,9 +547,9 @@ async function openSettings() {
   $("#glass-opacity-value").textContent = `${$("#glass-opacity").value}%`;
   await renderBackgrounds();
   renderSearchSites();
-  selectSettingsTab("appearance");
-  $("#default-icon-preview").textContent = settings.default_icon ? "Default icon selected" : "Using built-in default icon";
-  $("#web-icon-preview").textContent = settings.web_icon ? "Custom webpage icon selected" : "Using built-in tab icon";
+  selectSettingsTab("general");
+  $("#default-icon-preview").textContent = settings.default_icon ? "Custom bookmark fallback icon selected" : "Using project default icon";
+  $("#web-icon-preview").textContent = settings.web_icon ? "Custom webpage icon selected" : "Using project default tab icon";
   updateBackgroundSettings();
 }
 
@@ -405,6 +558,7 @@ function selectSettingsTab(tabName) {
     const selected = button.dataset.settingsTab === tabName;
     button.setAttribute("aria-selected", String(selected));
   }
+  $("#general-settings-panel").hidden = tabName !== "general";
   $("#appearance-settings-panel").hidden = tabName !== "appearance";
   $("#search-settings-panel").hidden = tabName !== "search";
 }
@@ -434,8 +588,30 @@ function renderSearchSites() {
     const enabled = document.createElement("input");
     enabled.type = "checkbox";
     enabled.checked = site.enabled;
-    enabled.addEventListener("change", () => { site.enabled = enabled.checked; });
+    enabled.addEventListener("change", () => {
+      site.enabled = enabled.checked;
+      if (!site.enabled && site.default) {
+        site.default = false;
+        const nextDefault = sortSearchSites(searchSites).find(item => item.enabled);
+        if (nextDefault) nextDefault.default = true;
+      }
+      renderSearchSites();
+    });
     enabledLabel.append(enabled, document.createTextNode("Enabled"));
+
+    const defaultLabel = document.createElement("label");
+    defaultLabel.className = "search-site-default";
+    const defaultInput = document.createElement("input");
+    defaultInput.type = "radio";
+    defaultInput.name = "default-search-site";
+    defaultInput.checked = site.default;
+    defaultInput.disabled = !site.enabled;
+    defaultInput.addEventListener("change", () => {
+      if (!defaultInput.checked) return;
+      for (const item of searchSites) item.default = item === site;
+      renderSearchSites();
+    });
+    defaultLabel.append(defaultInput, document.createTextNode("Default"));
 
     const remove = document.createElement("button");
     remove.type = "button";
@@ -448,16 +624,16 @@ function renderSearchSites() {
       renderSearchSites();
     });
 
-    row.append(url, enabledLabel, remove);
+    row.append(url, enabledLabel, defaultLabel, remove);
     list.appendChild(row);
   }
 }
 
 $("#add-search-site").addEventListener("click", () => {
-  searchSites.push({ url: "", enabled: true });
+  searchSites.push({ url: "", enabled: true, default: false });
   renderSearchSites();
   const inputs = $("#search-site-list").querySelectorAll("input[type='text']");
-  inputs[inputs.length - 1]?.focus();
+  inputs[0]?.focus();
 });
 
 ["background-opacity","glass-blur","glass-opacity"].forEach(id => {
@@ -524,6 +700,17 @@ $("#upload-web-icon").onclick = async () => {
   settings.web_icon = result.url;
   $("#web-icon-preview").textContent = "Custom webpage icon selected";
   $("#page-icon").href = result.url;
+};
+
+$("#reset-default-icon").onclick = () => {
+  settings.default_icon = "";
+  $("#default-icon-preview").textContent = "Using project default icon";
+};
+
+$("#reset-web-icon").onclick = () => {
+  settings.web_icon = "";
+  $("#page-icon").href = BUILTIN_ICON_URL;
+  $("#web-icon-preview").textContent = "Using project default tab icon";
 };
 
 $("#settings-form").onsubmit = async event => {
