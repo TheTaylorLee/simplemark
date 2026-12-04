@@ -6,7 +6,7 @@ name: prod-alpine-amd64
       - main
     types:
       - closed
-
+  workflow_dispatch:
 jobs:
   build-and-push-alpine-image:
     runs-on: ubuntu-latest
