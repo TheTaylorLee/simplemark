@@ -17,6 +17,8 @@ Set `HOST_URL` if the service is accessed through a public hostname:
 HOST_URL=https://bookmarks.example.com docker compose up -d
 ```
 
+The home icon links to `HOST_URL` by default; change its destination in **Settings → Appearance**. Configure search templates containing `%s`, enable or disable providers, and add more under **Settings → Search**.
+
 The bind-mounted `./data` directory contains:
 
 - `badger/` (bookmark and settings database)

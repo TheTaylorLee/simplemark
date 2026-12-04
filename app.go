@@ -27,6 +27,7 @@ import (
 const nodeKeyPrefix = "node:"
 const settingKeyPrefix = "setting:"
 const nextIDKey = "meta:next-id"
+const defaultSearchSites = `[{"url":"https://chat.openai.com/?q=%s&hints=reason,search","enabled":true},{"url":"https://claude.ai/new?q=%s","enabled":true},{"url":"https://www.google.com/search?q=%s","enabled":true}]`
 
 type Node struct {
 	ID        int64  `json:"id"`
@@ -40,6 +41,11 @@ type Node struct {
 }
 
 type Settings map[string]string
+
+type SearchSite struct {
+	URL     string `json:"url"`
+	Enabled bool   `json:"enabled"`
+}
 
 type AppState struct {
 	Nodes    map[int64]Node `json:"nodes"`
@@ -64,6 +70,10 @@ func env(key, fallback string) string {
 }
 
 func defaultState() AppState {
+	hostURL := strings.TrimSpace(env("HOST_URL", "http://localhost:8090"))
+	if !strings.Contains(hostURL, "://") {
+		hostURL = "http://" + hostURL
+	}
 	return AppState{
 		Nodes:  make(map[int64]Node),
 		NextID: 1,
@@ -72,6 +82,7 @@ func defaultState() AppState {
 			"background_opacity": "100", "glass_enabled": "true", "glass_blur": "16",
 			"glass_color": "#1f2937", "glass_opacity": "55", "bookmark_text_color": "#ffffff",
 			"folder_text_color": "#ffffff", "default_icon": "", "web_icon": "",
+			"home_url": hostURL, "search_sites": defaultSearchSites,
 		},
 	}
 }
@@ -984,11 +995,29 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Invalid JSON"})
 		return
 	}
+	if homeURL, exists := input["home_url"]; exists && !validBookmarkURL(homeURL) {
+		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Home URL must be an absolute HTTP or HTTPS URL"})
+		return
+	}
+	if rawSites, exists := input["search_sites"]; exists {
+		sites, err := parseSearchSites(rawSites)
+		if err != nil {
+			jsonOut(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		normalized, err := json.Marshal(sites)
+		if err != nil {
+			jsonOut(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		input["search_sites"] = string(normalized)
+	}
 	allowed := map[string]bool{
 		"background": true, "background_mode": true, "background_color": true,
 		"background_opacity": true, "glass_enabled": true, "glass_blur": true,
 		"glass_color": true, "glass_opacity": true, "bookmark_text_color": true,
 		"folder_text_color": true, "default_icon": true, "web_icon": true,
+		"home_url": true, "search_sites": true,
 	}
 	err := appStore.Update(func(state *AppState) error {
 		for key, value := range input {
@@ -1003,6 +1032,25 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jsonOut(w, http.StatusOK, appStore.Snapshot().Settings)
+}
+
+func parseSearchSites(raw string) ([]SearchSite, error) {
+	var sites []SearchSite
+	if err := json.Unmarshal([]byte(raw), &sites); err != nil || sites == nil {
+		return nil, errors.New("Search sites must be a JSON array")
+	}
+	for index := range sites {
+		template := strings.TrimSpace(sites[index].URL)
+		if !strings.Contains(template, "%s") {
+			return nil, errors.New("Each search URL must include the %s query placeholder")
+		}
+		parsed, err := url.ParseRequestURI(strings.ReplaceAll(template, "%s", "simplemark-query"))
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return nil, errors.New("Each search URL must be an absolute HTTP or HTTPS URL")
+		}
+		sites[index].URL = template
+	}
+	return sites, nil
 }
 
 func backgroundListHandler(w http.ResponseWriter, r *http.Request) {

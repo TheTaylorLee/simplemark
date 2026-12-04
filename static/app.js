@@ -1,8 +1,10 @@
 let nodes = [];
 let settings = {};
+let searchSites = [];
 let contextNodeId = null;
 let editingNodeId = null;
 let editingKind = "bookmark";
+let initialFolderExpansionSet = false;
 const expandedByParent = new Map();
 
 const $ = (selector) => document.querySelector(selector);
@@ -15,6 +17,8 @@ async function api(path, options = {}) {
 
 async function load() {
   [nodes, settings] = await Promise.all([api("/api/nodes"), api("/api/settings")]);
+  searchSites = parseSearchSites(settings.search_sites);
+  setInitialFolderExpansion();
   applySettings();
   render();
 }
@@ -31,7 +35,33 @@ function applySettings() {
   document.body.classList.toggle("custom-background", useImage);
   if (useImage) document.body.style.setProperty("--page-image", `url("/backgrounds/${encodeURIComponent(settings.background)}")`);
   $("#page-icon").href = settings.web_icon || "/static/default-icon.svg";
+  $("#home-button").href = settings.home_url || "/";
   $("#bookmark-list").classList.toggle("no-glass", settings.glass_enabled !== "true");
+}
+
+function parseSearchSites(raw) {
+  const parsed = JSON.parse(raw || "[]");
+  if (!Array.isArray(parsed) || parsed.some(site => !site || typeof site.url !== "string" || typeof site.enabled !== "boolean")) {
+    throw new Error("Saved search site settings are invalid.");
+  }
+  return parsed;
+}
+
+function sortableSearchURL(value) {
+  return value.trim().replace(/^https?:\/\//i, "").replace(/^www\./i, "").toLowerCase();
+}
+
+function sortSearchSites(sites) {
+  return [...sites].sort((a, b) => sortableSearchURL(a.url).localeCompare(sortableSearchURL(b.url)));
+}
+
+function setInitialFolderExpansion() {
+  if (initialFolderExpansionSet) return;
+  const roots = childrenOf(null);
+  if (roots.length === 1 && roots[0].kind === "folder") {
+    expandedByParent.set(0, roots[0].id);
+  }
+  initialFolderExpansionSet = true;
 }
 
 function hexToRgba(hex, opacity) {
@@ -49,11 +79,50 @@ function render() {
   const query = $("#search").value.trim().toLowerCase();
   const list = $("#bookmark-list");
   list.innerHTML = "";
+  renderSearchSiteLinks();
   if (!nodes.length) {
     list.innerHTML = '<div class="tree-row">No bookmarks yet. Use + to add one.</div>';
     return;
   }
   for (const node of childrenOf(null)) list.appendChild(renderNode(node, 0, query));
+}
+
+function renderSearchSiteLinks() {
+  const row = $("#search-site-row");
+  row.replaceChildren();
+  const query = $("#search").value.trim();
+  const enabledSites = sortSearchSites(searchSites.filter(site => site.enabled));
+  row.hidden = !query || enabledSites.length === 0;
+  if (row.hidden) return;
+
+  for (const site of enabledSites) {
+    let origin;
+    try {
+      origin = new URL(site.url.replaceAll("%s", "simplemark-query")).origin;
+    } catch (error) {
+      console.error("Could not parse search site URL:", error);
+      continue;
+    }
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "search-site-button";
+    button.title = site.url;
+    button.setAttribute("aria-label", `Search ${origin}`);
+    button.onclick = () => {
+      window.open(site.url.replaceAll("%s", encodeURIComponent(query)), "_blank", "noopener,noreferrer");
+    };
+    const icon = document.createElement("img");
+    icon.alt = "";
+    const candidates = [`${origin}/favicon.ico`, `${origin}/favicon.png`, `${origin}/apple-touch-icon.png`, "/static/default-icon.svg"];
+    let candidateIndex = 0;
+    icon.src = candidates[candidateIndex];
+    icon.onerror = () => {
+      candidateIndex += 1;
+      if (candidateIndex < candidates.length) icon.src = candidates[candidateIndex];
+    };
+    button.appendChild(icon);
+    row.appendChild(button);
+  }
 }
 
 function renderNode(node, depth, query) {
@@ -309,6 +378,8 @@ $("#settings-button").onclick = async () => {
 
 async function openSettings() {
   settings = await api("/api/settings");
+  searchSites = parseSearchSites(settings.search_sites);
+  $("#home-url").value = settings.home_url || window.location.origin;
   $("#background-mode").value = settings.background_mode || "color";
   $("#background-color").value = settings.background_color || "#111827";
   $("#background-opacity").value = settings.background_opacity ?? 100;
@@ -322,10 +393,72 @@ async function openSettings() {
   $("#glass-blur-value").textContent = `${$("#glass-blur").value}px`;
   $("#glass-opacity-value").textContent = `${$("#glass-opacity").value}%`;
   await renderBackgrounds();
+  renderSearchSites();
+  selectSettingsTab("appearance");
   $("#default-icon-preview").textContent = settings.default_icon ? "Default icon selected" : "Using built-in default icon";
   $("#web-icon-preview").textContent = settings.web_icon ? "Custom webpage icon selected" : "Using built-in tab icon";
   updateBackgroundSettings();
 }
+
+function selectSettingsTab(tabName) {
+  for (const button of document.querySelectorAll("[data-settings-tab]")) {
+    const selected = button.dataset.settingsTab === tabName;
+    button.setAttribute("aria-selected", String(selected));
+  }
+  $("#appearance-settings-panel").hidden = tabName !== "appearance";
+  $("#search-settings-panel").hidden = tabName !== "search";
+}
+
+document.querySelectorAll("[data-settings-tab]").forEach(button => {
+  button.addEventListener("click", () => selectSettingsTab(button.dataset.settingsTab));
+});
+
+function renderSearchSites() {
+  const list = $("#search-site-list");
+  list.replaceChildren();
+  searchSites = sortSearchSites(searchSites);
+  for (const site of searchSites) {
+    const row = document.createElement("div");
+    row.className = "search-site-setting";
+
+    const url = document.createElement("input");
+    url.type = "text";
+    url.value = site.url;
+    url.placeholder = "https://example.com/search?q=%s";
+    url.setAttribute("aria-label", "Search URL template");
+    url.addEventListener("input", () => { site.url = url.value; });
+    url.addEventListener("change", () => renderSearchSites());
+
+    const enabledLabel = document.createElement("label");
+    enabledLabel.className = "search-site-enabled";
+    const enabled = document.createElement("input");
+    enabled.type = "checkbox";
+    enabled.checked = site.enabled;
+    enabled.addEventListener("change", () => { site.enabled = enabled.checked; });
+    enabledLabel.append(enabled, document.createTextNode("Enabled"));
+
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "search-site-remove";
+    remove.textContent = "×";
+    remove.title = "Remove search site";
+    remove.setAttribute("aria-label", "Remove search site");
+    remove.addEventListener("click", () => {
+      searchSites = searchSites.filter(item => item !== site);
+      renderSearchSites();
+    });
+
+    row.append(url, enabledLabel, remove);
+    list.appendChild(row);
+  }
+}
+
+$("#add-search-site").addEventListener("click", () => {
+  searchSites.push({ url: "", enabled: true });
+  renderSearchSites();
+  const inputs = $("#search-site-list").querySelectorAll("input[type='text']");
+  inputs[inputs.length - 1]?.focus();
+});
 
 ["background-opacity","glass-blur","glass-opacity"].forEach(id => {
   $(`#${id}`).addEventListener("input", () => {
@@ -396,6 +529,8 @@ $("#upload-web-icon").onclick = async () => {
 $("#settings-form").onsubmit = async event => {
   event.preventDefault();
   const payload = {
+    home_url: $("#home-url").value.trim(),
+    search_sites: JSON.stringify(sortSearchSites(searchSites)),
     background: settings.background || "",
     background_mode: $("#background-mode").value,
     background_color: $("#background-color").value,
@@ -409,10 +544,15 @@ $("#settings-form").onsubmit = async event => {
     default_icon: settings.default_icon || "",
     web_icon: settings.web_icon || "",
   };
-  settings = await api("/api/settings", { method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload) });
-  applySettings();
-  render();
-  $("#settings-dialog").close();
+  try {
+    settings = await api("/api/settings", { method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload) });
+    searchSites = parseSearchSites(settings.search_sites);
+    applySettings();
+    render();
+    $("#settings-dialog").close();
+  } catch (error) {
+    alert(error.message);
+  }
 };
 
 function updateBackgroundSettings() {

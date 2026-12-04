@@ -69,3 +69,33 @@ func TestRefreshMissingFaviconsStoresDeclaredIcon(t *testing.T) {
 		t.Fatal("stored favicon does not match the downloaded image")
 	}
 }
+
+func TestDefaultSettingsUseHostURLAndProvideSearchSites(t *testing.T) {
+	t.Setenv("HOST_URL", "bookmarks.example.test")
+	state := defaultState()
+	if state.Settings["home_url"] != "http://bookmarks.example.test" {
+		t.Fatalf("unexpected default home URL: %q", state.Settings["home_url"])
+	}
+	sites, err := parseSearchSites(state.Settings["search_sites"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sites) != 3 {
+		t.Fatalf("expected 3 unique default search sites, got %d", len(sites))
+	}
+}
+
+func TestParseSearchSitesRequiresHTTPSTemplateWithPlaceholder(t *testing.T) {
+	if _, err := parseSearchSites(`[{"url":"https://example.com/search?q=%s","enabled":true}]`); err != nil {
+		t.Fatalf("valid search URL template was rejected: %v", err)
+	}
+	for _, invalid := range []string{
+		`[{"url":"https://example.com/search?q=test","enabled":true}]`,
+		`[{"url":"javascript:alert(%s)","enabled":true}]`,
+		`null`,
+	} {
+		if _, err := parseSearchSites(invalid); err == nil {
+			t.Errorf("expected invalid search sites to be rejected: %s", invalid)
+		}
+	}
+}

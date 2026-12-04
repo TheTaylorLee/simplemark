@@ -9,9 +9,15 @@
 </head>
 <body>
   <header class="topbar">
+    <a id="home-button" class="home-button" aria-label="Home" title="Home" href="/">
+      <svg class="home-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="m3 10.5 9-7.25 9 7.25M5.5 9v11h13V9M9.5 20v-6h5v6"/>
+      </svg>
+    </a>
     <div class="search-wrap">
       <input id="search" type="search" placeholder="Search bookmarks..." autocomplete="off">
       <button id="clear-search" aria-label="Clear search" title="Clear search">&times;</button>
+      <div id="search-site-row" class="search-site-row" aria-label="Search other sites" hidden></div>
     </div>
     <div class="actions">
       <button id="add-bookmark-button" type="button" aria-label="Add bookmark" title="Add bookmark">
@@ -66,45 +72,63 @@
   <dialog id="settings-dialog" class="settings-dialog">
     <form id="settings-form">
       <h2>Settings</h2>
-      <section>
-        <h3>Page background</h3>
-        <label>Background type
-          <select id="background-mode">
-            <option value="color">Color</option>
-            <option value="image">Image</option>
-          </select>
-        </label>
-        <div id="background-color-settings">
-          <label>Background color<input type="color" id="background-color"></label>
-        </div>
-        <div id="background-image-settings">
-          <label>Image opacity <span id="background-opacity-value"></span><input type="range" min="0" max="100" id="background-opacity"></label>
-          <label>Upload background<input type="file" id="background-upload" accept="image/*"></label>
-          <button type="button" id="upload-background">Upload</button>
-          <div id="background-grid" class="background-grid"></div>
-        </div>
-      </section>
-      <section>
-        <h3>Glass theme</h3>
-        <label><input type="checkbox" id="glass-enabled"> Enable glass blur</label>
-        <label>Blur amount <span id="glass-blur-value"></span><input type="range" min="0" max="40" id="glass-blur"></label>
-        <label>Glass color<input type="color" id="glass-color"></label>
-        <label>Glass opacity <span id="glass-opacity-value"></span><input type="range" min="0" max="100" id="glass-opacity"></label>
-      </section>
-      <section>
-        <h3>Text</h3>
-        <label>Bookmark text color<input type="color" id="bookmark-text-color"></label>
-        <label>Folder text color<input type="color" id="folder-text-color"></label>
-      </section>
-      <section>
-        <h3>Icons</h3>
-        <label>Upload default icon<input type="file" id="default-icon-upload" accept="image/*"></label>
-        <button type="button" id="upload-default-icon">Upload</button>
-        <p id="default-icon-preview"></p>
-        <label>Upload webpage tab icon<input type="file" id="web-icon-upload" accept="image/*,.ico"></label>
-        <button type="button" id="upload-web-icon">Upload webpage icon</button>
-        <p id="web-icon-preview"></p>
-      </section>
+      <nav class="settings-tabs" role="tablist" aria-label="Settings categories">
+        <button type="button" role="tab" aria-selected="true" data-settings-tab="appearance">Appearance</button>
+        <button type="button" role="tab" aria-selected="false" data-settings-tab="search">Search</button>
+      </nav>
+      <div id="appearance-settings-panel" class="settings-panel" role="tabpanel">
+        <section>
+          <h3>Navigation</h3>
+          <label>Home button URL<input id="home-url" type="url" required></label>
+        </section>
+        <section>
+          <h3>Page background</h3>
+          <label>Background type
+            <select id="background-mode">
+              <option value="color">Color</option>
+              <option value="image">Image</option>
+            </select>
+          </label>
+          <div id="background-color-settings">
+            <label>Background color<input type="color" id="background-color"></label>
+          </div>
+          <div id="background-image-settings">
+            <label>Image opacity <span id="background-opacity-value"></span><input type="range" min="0" max="100" id="background-opacity"></label>
+            <label>Upload background<input type="file" id="background-upload" accept="image/*"></label>
+            <button type="button" id="upload-background">Upload</button>
+            <div id="background-grid" class="background-grid"></div>
+          </div>
+        </section>
+        <section>
+          <h3>Glass theme</h3>
+          <label><input type="checkbox" id="glass-enabled"> Enable glass blur</label>
+          <label>Blur amount <span id="glass-blur-value"></span><input type="range" min="0" max="40" id="glass-blur"></label>
+          <label>Glass color<input type="color" id="glass-color"></label>
+          <label>Glass opacity <span id="glass-opacity-value"></span><input type="range" min="0" max="100" id="glass-opacity"></label>
+        </section>
+        <section>
+          <h3>Text</h3>
+          <label>Bookmark text color<input type="color" id="bookmark-text-color"></label>
+          <label>Folder text color<input type="color" id="folder-text-color"></label>
+        </section>
+        <section>
+          <h3>Icons</h3>
+          <label>Upload default icon<input type="file" id="default-icon-upload" accept="image/*"></label>
+          <button type="button" id="upload-default-icon">Upload</button>
+          <p id="default-icon-preview"></p>
+          <label>Upload webpage tab icon<input type="file" id="web-icon-upload" accept="image/*,.ico"></label>
+          <button type="button" id="upload-web-icon">Upload webpage icon</button>
+          <p id="web-icon-preview"></p>
+        </section>
+      </div>
+      <div id="search-settings-panel" class="settings-panel" role="tabpanel" hidden>
+        <section>
+          <h3>Search sites</h3>
+          <p class="settings-help">Use %s where the search query should go. Enabled sites appear as icons while you type.</p>
+          <div id="search-site-list" class="search-site-list"></div>
+          <button type="button" id="add-search-site">Add search site</button>
+        </section>
+      </div>
       <div class="dialog-actions sticky-actions"><button type="button" data-close>Cancel</button><button type="submit">Save</button></div>
     </form>
   </dialog>
