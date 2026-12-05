@@ -60,13 +60,14 @@ destination; it does not change the app's listener or enable TLS.
 ```sh
 docker build -t simplemark:test .
 docker run --rm --name simplemark-test \
-  -p 8090:8090 \
-  -e HOST_URL=http://localhost:8090 \
+  -p 2222:8090 \
+  -e HOST_URL=http://localhost:2222 \
   -v "$PWD/data:/data" \
   simplemark:test
 ```
 
-Open [http://localhost:8090](http://localhost:8090). The runtime is a single
+Open [http://localhost:2222](http://localhost:2222). Port `2222` avoids
+conflicting with a production container on `8090`. The runtime is a single
 Alpine-based container; the multi-stage build compiles a static Go server.
 
 ## Persistent data and backups

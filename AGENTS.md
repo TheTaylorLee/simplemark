@@ -56,7 +56,15 @@ go test ./...
 node --check static/app.js
 git diff --check
 docker build -t simplemark:test .
+docker run --rm --name simplemark-test \
+  -p 2222:8090 \
+  -e HOST_URL=http://localhost:2222 \
+  simplemark:test
 ```
+
+Use host port `2222` for the test container to avoid conflicting with the
+production container on `8090`. Do not bind the production `/data` directory
+into the test container.
 
 Keep the Go API, settings form, and frontend payloads consistent. Add focused
 tests for new backend behavior, update this guide and the README when behavior
