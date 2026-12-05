@@ -1,4 +1,4 @@
-name: prod-alpine
+name: dev-alpine
 
 "on":
   push:
@@ -42,5 +42,5 @@ jobs:
           platforms: linux/amd64
           push: true
           tags: |
-            ghcr.io/thetaylorlee/simplemark-dev:${{ env.tag }}
-            ghcr.io/thetaylorlee/simplemark-dev:latest
+            ghcr.io/thetaylorlee/simplemark:dev-${{ env.tag }}
+            ghcr.io/thetaylorlee/simplemark:dev-latest
