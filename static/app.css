@@ -290,3 +290,70 @@ dialog input[type="range"] { padding: 0; }
 .background-thumb { position: relative; height: 72px; border: 2px solid transparent; border-radius: 7px; background-size: cover; background-position: center; cursor: pointer; }
 .background-thumb.selected { border-color: #fff; }
 .background-thumb button { position: absolute; right: 3px; top: 3px; width: 24px; height: 24px; border: 0; border-radius: 50%; color: #fff; background: rgba(0,0,0,.75); cursor: pointer; }
+
+@media (max-width: 700px) {
+  body {
+    display: flex;
+    flex-direction: column;
+  }
+  .topbar {
+    position: relative;
+    height: auto;
+    flex: 0 0 auto;
+    grid-template-columns: 42px minmax(0, 1fr);
+    grid-template-areas:
+      "home actions"
+      "search search";
+    gap: 8px;
+    padding: 10px 12px 0;
+  }
+  .home-button { grid-area: home; }
+  .search-wrap {
+    grid-area: search;
+    width: 100%;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    border: 1px solid rgba(255,255,255,.18);
+    border-radius: 10px;
+    background: var(--glass);
+    backdrop-filter: blur(var(--glass-blur));
+    -webkit-backdrop-filter: blur(var(--glass-blur));
+    box-shadow: 0 8px 30px rgba(0,0,0,.18);
+  }
+  .search-wrap input {
+    width: 100%;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    box-shadow: none;
+  }
+  .search-site-row {
+    position: static;
+    width: 100%;
+    flex-wrap: wrap;
+    overflow: visible;
+    border: 0;
+    border-top: 1px solid rgba(255,255,255,.14);
+    border-radius: 0;
+    background: transparent;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+  .actions {
+    grid-area: actions;
+    width: 100%;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+  #bookmark-shell {
+    height: auto;
+    min-height: 0;
+    flex: 1 1 0;
+    padding: 10px 12px 12px;
+  }
+  #bookmark-list { width: 100%; }
+}

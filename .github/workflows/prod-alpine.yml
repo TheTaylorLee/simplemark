@@ -1,4 +1,4 @@
-name: prod-alpine-amd64
+name: prod-alpine
 
 "on":
   pull_request:

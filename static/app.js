@@ -713,8 +713,7 @@ $("#reset-web-icon").onclick = () => {
   $("#web-icon-preview").textContent = "Using project default tab icon";
 };
 
-$("#settings-form").onsubmit = async event => {
-  event.preventDefault();
+async function saveSettings(closeAfterSave) {
   const payload = {
     home_url: $("#home-url").value.trim(),
     search_sites: JSON.stringify(sortSearchSites(searchSites)),
@@ -736,10 +735,21 @@ $("#settings-form").onsubmit = async event => {
     searchSites = parseSearchSites(settings.search_sites);
     applySettings();
     render();
-    $("#settings-dialog").close();
+    if (closeAfterSave) $("#settings-dialog").close();
   } catch (error) {
     alert(error.message);
   }
+}
+
+$("#settings-form").onsubmit = async event => {
+  event.preventDefault();
+  await saveSettings(true);
+};
+
+$("#apply-settings").onclick = async () => {
+  const form = $("#settings-form");
+  if (!form.reportValidity()) return;
+  await saveSettings(false);
 };
 
 function updateBackgroundSettings() {
