@@ -18,6 +18,10 @@ Simplemark organizes bookmarks and folders in a searchable tree served in a simp
 - Chromium and Firefox-compatible Netscape HTML import and export.
 - Settings for the home-button destination, background, glass styling, text
   colors, and bookmark/tab icons.
+- A BadgerDB viewer/editor is available from **Settings → General → Open DB**.
+  It reads and changes live database entries; edits that make application
+  records unreadable are rejected. Simplemark has no built-in authentication,
+  so restrict network or reverse-proxy access before exposing the app.
 - Search-site and bookmark icons are cached locally. Settings and assets persist
   across container updates.
 

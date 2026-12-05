@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -21,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/dgraph-io/badger/v4"
 	nethtml "golang.org/x/net/html"
@@ -31,6 +33,9 @@ const settingKeyPrefix = "setting:"
 const nextIDKey = "meta:next-id"
 const defaultSearchSites = `[{"url":"https://chatgpt.com/?q=%s&hints=reason,search","enabled":true,"default":false},{"url":"https://claude.ai/new?q=%s","enabled":true,"default":false},{"url":"https://www.google.com/search?q=%s","enabled":true,"default":true}]`
 const legacyChatGPTSearchURL = "https://chat.openai.com/?q=%s&hints=reason,search"
+const maxDBEntryKeyBytes = 1024
+const maxDBEntryValueBytes = 1 << 20
+const maxDBPageSize = 100
 
 type Node struct {
 	ID        int64  `json:"id"`
@@ -145,40 +150,11 @@ func openStore(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	loaded := defaultState()
+	var loaded AppState
 	err = db.View(func(txn *badger.Txn) error {
-		iterator := txn.NewIterator(badger.DefaultIteratorOptions)
-		defer iterator.Close()
-		for iterator.Seek([]byte(nodeKeyPrefix)); iterator.ValidForPrefix([]byte(nodeKeyPrefix)); iterator.Next() {
-			var node Node
-			if err := iterator.Item().Value(func(value []byte) error {
-				return json.Unmarshal(value, &node)
-			}); err != nil {
-				return err
-			}
-			loaded.Nodes[node.ID] = node
-		}
-		for iterator.Seek([]byte(settingKeyPrefix)); iterator.ValidForPrefix([]byte(settingKeyPrefix)); iterator.Next() {
-			key := strings.TrimPrefix(string(iterator.Item().Key()), settingKeyPrefix)
-			if err := iterator.Item().Value(func(value []byte) error {
-				loaded.Settings[key] = string(value)
-				return nil
-			}); err != nil {
-				return err
-			}
-		}
-		if item, err := txn.Get([]byte(nextIDKey)); err == nil {
-			return item.Value(func(value []byte) error {
-				nextID, err := strconv.ParseInt(string(value), 10, 64)
-				if err == nil {
-					loaded.NextID = nextID
-				}
-				return err
-			})
-		} else if !errors.Is(err, badger.ErrKeyNotFound) {
-			return err
-		}
-		return nil
+		var readErr error
+		loaded, readErr = readStoreState(txn)
+		return readErr
 	})
 	if err != nil {
 		db.Close()
@@ -194,47 +170,89 @@ func openStore(path string) (*Store, error) {
 	return store, nil
 }
 
+func readStoreState(txn *badger.Txn) (AppState, error) {
+	loaded := defaultState()
+	iterator := txn.NewIterator(badger.DefaultIteratorOptions)
+	defer iterator.Close()
+	for iterator.Seek([]byte(nodeKeyPrefix)); iterator.ValidForPrefix([]byte(nodeKeyPrefix)); iterator.Next() {
+		var node Node
+		if err := iterator.Item().Value(func(value []byte) error {
+			return json.Unmarshal(value, &node)
+		}); err != nil {
+			return AppState{}, err
+		}
+		loaded.Nodes[node.ID] = node
+	}
+	for iterator.Seek([]byte(settingKeyPrefix)); iterator.ValidForPrefix([]byte(settingKeyPrefix)); iterator.Next() {
+		key := strings.TrimPrefix(string(iterator.Item().Key()), settingKeyPrefix)
+		if err := iterator.Item().Value(func(value []byte) error {
+			loaded.Settings[key] = string(value)
+			return nil
+		}); err != nil {
+			return AppState{}, err
+		}
+	}
+	if item, err := txn.Get([]byte(nextIDKey)); err == nil {
+		if err := item.Value(func(value []byte) error {
+			nextID, err := strconv.ParseInt(string(value), 10, 64)
+			if err == nil {
+				loaded.NextID = nextID
+			}
+			return err
+		}); err != nil {
+			return AppState{}, err
+		}
+	} else if !errors.Is(err, badger.ErrKeyNotFound) {
+		return AppState{}, err
+	}
+	return loaded, nil
+}
+
 func persistState(db *badger.DB, previous, next *AppState) error {
 	return db.Update(func(txn *badger.Txn) error {
-		for id := range previous.Nodes {
-			if _, exists := next.Nodes[id]; !exists {
-				if err := txn.Delete([]byte(nodeKey(id))); err != nil {
-					return err
-				}
-			}
-		}
-		for id, node := range next.Nodes {
-			old, exists := previous.Nodes[id]
-			if exists && equalNode(old, node) {
-				continue
-			}
-			serialized, err := json.Marshal(node)
-			if err != nil {
-				return err
-			}
-			if err := txn.Set([]byte(nodeKey(id)), serialized); err != nil {
-				return err
-			}
-		}
-		for key := range previous.Settings {
-			if _, exists := next.Settings[key]; !exists {
-				if err := txn.Delete([]byte(settingKeyPrefix + key)); err != nil {
-					return err
-				}
-			}
-		}
-		for key, value := range next.Settings {
-			if previous.Settings[key] != value {
-				if err := txn.Set([]byte(settingKeyPrefix+key), []byte(value)); err != nil {
-					return err
-				}
-			}
-		}
-		if previous.NextID != next.NextID {
-			return txn.Set([]byte(nextIDKey), []byte(strconv.FormatInt(next.NextID, 10)))
-		}
-		return nil
+		return persistStateTxn(txn, previous, next)
 	})
+}
+
+func persistStateTxn(txn *badger.Txn, previous, next *AppState) error {
+	for id := range previous.Nodes {
+		if _, exists := next.Nodes[id]; !exists {
+			if err := txn.Delete([]byte(nodeKey(id))); err != nil {
+				return err
+			}
+		}
+	}
+	for id, node := range next.Nodes {
+		old, exists := previous.Nodes[id]
+		if exists && equalNode(old, node) {
+			continue
+		}
+		serialized, err := json.Marshal(node)
+		if err != nil {
+			return err
+		}
+		if err := txn.Set([]byte(nodeKey(id)), serialized); err != nil {
+			return err
+		}
+	}
+	for key := range previous.Settings {
+		if _, exists := next.Settings[key]; !exists {
+			if err := txn.Delete([]byte(settingKeyPrefix + key)); err != nil {
+				return err
+			}
+		}
+	}
+	for key, value := range next.Settings {
+		if previous.Settings[key] != value {
+			if err := txn.Set([]byte(settingKeyPrefix+key), []byte(value)); err != nil {
+				return err
+			}
+		}
+	}
+	if previous.NextID != next.NextID {
+		return txn.Set([]byte(nextIDKey), []byte(strconv.FormatInt(next.NextID, 10)))
+	}
+	return nil
 }
 
 func nodeKey(id int64) string {
@@ -298,6 +316,9 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServer(http.Dir("/app")))
+	mux.HandleFunc("/db", dbPageHandler)
+	mux.HandleFunc("/api/db/entries", dbEntriesHandler)
+	mux.HandleFunc("/api/db/entry", dbEntryHandler)
 	mux.HandleFunc("/api/nodes", nodesHandler)
 	mux.HandleFunc("/api/nodes/reorder", reorderHandler)
 	mux.HandleFunc("/api/nodes/", nodeHandler)
@@ -319,10 +340,239 @@ func main() {
 	log.Fatal(http.ListenAndServe("0.0.0.0:"+port, mux))
 }
 
+func dbPageHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	http.ServeFile(w, r, "/app/templates/db.html")
+}
+
 func jsonOut(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
+}
+
+type dbEntry struct {
+	Key         string `json:"key"`
+	ValueBase64 string `json:"valueBase64"`
+}
+
+func dbEntriesHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		jsonOut(w, http.StatusMethodNotAllowed, map[string]string{"error": "Method not allowed"})
+		return
+	}
+	prefix := r.URL.Query().Get("prefix")
+	cursor := r.URL.Query().Get("cursor")
+	if !utf8.ValidString(prefix) || !utf8.ValidString(cursor) || (cursor != "" && !strings.HasPrefix(cursor, prefix)) {
+		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Invalid database key prefix or cursor"})
+		return
+	}
+	limit := 50
+	if rawLimit := r.URL.Query().Get("limit"); rawLimit != "" {
+		parsed, err := strconv.Atoi(rawLimit)
+		if err != nil || parsed < 1 || parsed > maxDBPageSize {
+			jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Page size must be between 1 and 100"})
+			return
+		}
+		limit = parsed
+	}
+
+	appStore.mu.RLock()
+	defer appStore.mu.RUnlock()
+	entries := make([]dbEntry, 0, limit)
+	nextCursor := ""
+	hasMore := false
+	err := appStore.db.View(func(txn *badger.Txn) error {
+		iterator := txn.NewIterator(badger.DefaultIteratorOptions)
+		defer iterator.Close()
+		start := []byte(prefix)
+		if cursor != "" {
+			start = []byte(cursor)
+		}
+		iterator.Seek(start)
+		if cursor != "" && iterator.Valid() && string(iterator.Item().Key()) == cursor {
+			iterator.Next()
+		}
+		for iterator.ValidForPrefix([]byte(prefix)) {
+			item := iterator.Item()
+			key := item.KeyCopy(nil)
+			if !utf8.Valid(key) {
+				return errors.New("database contains a key that is not valid UTF-8")
+			}
+			value, err := item.ValueCopy(nil)
+			if err != nil {
+				return err
+			}
+			if len(entries) == limit {
+				hasMore = true
+				break
+			}
+			entries = append(entries, dbEntry{Key: string(key), ValueBase64: base64.StdEncoding.EncodeToString(value)})
+			nextCursor = string(key)
+			iterator.Next()
+		}
+		return nil
+	})
+	if err != nil {
+		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	jsonOut(w, http.StatusOK, map[string]any{
+		"entries": entries, "nextCursor": nextCursor, "hasMore": hasMore,
+	})
+}
+
+var (
+	errDBEntryNotFound = errors.New("database entry not found")
+	errDBEntryExists   = errors.New("database entry already exists")
+	errDBEntryInvalid  = errors.New("invalid database entry")
+)
+
+func validDBEntryKey(key string) bool {
+	return key != "" && len(key) <= maxDBEntryKeyBytes && utf8.ValidString(key)
+}
+
+func writeDBEntry(store *Store, originalKey, key string, value []byte) error {
+	if !validDBEntryKey(key) || (originalKey != "" && !validDBEntryKey(originalKey)) {
+		return fmt.Errorf("%w: keys must be valid UTF-8 and between 1 and 1024 bytes", errDBEntryInvalid)
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+
+	txn := store.db.NewTransaction(true)
+	defer txn.Discard()
+	if originalKey == "" {
+		if _, err := txn.Get([]byte(key)); err == nil {
+			return errDBEntryExists
+		} else if !errors.Is(err, badger.ErrKeyNotFound) {
+			return err
+		}
+	} else {
+		if _, err := txn.Get([]byte(originalKey)); errors.Is(err, badger.ErrKeyNotFound) {
+			return errDBEntryNotFound
+		} else if err != nil {
+			return err
+		}
+		if originalKey != key {
+			if _, err := txn.Get([]byte(key)); err == nil {
+				return errDBEntryExists
+			} else if !errors.Is(err, badger.ErrKeyNotFound) {
+				return err
+			}
+			if err := txn.Delete([]byte(originalKey)); err != nil {
+				return err
+			}
+		}
+	}
+	if err := txn.Set([]byte(key), value); err != nil {
+		return err
+	}
+	loaded, err := readStoreState(txn)
+	if err != nil {
+		return fmt.Errorf("%w: edit would make application data unreadable: %v", errDBEntryInvalid, err)
+	}
+	normalized := cloneState(loaded)
+	setDefaults(&normalized)
+	if err := persistStateTxn(txn, &loaded, &normalized); err != nil {
+		return err
+	}
+	if err := txn.Commit(); err != nil {
+		return err
+	}
+	store.state = normalized
+	return nil
+}
+
+func deleteDBEntry(store *Store, key string) error {
+	if !validDBEntryKey(key) {
+		return fmt.Errorf("%w: keys must be valid UTF-8 and between 1 and 1024 bytes", errDBEntryInvalid)
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+
+	txn := store.db.NewTransaction(true)
+	defer txn.Discard()
+	if _, err := txn.Get([]byte(key)); errors.Is(err, badger.ErrKeyNotFound) {
+		return errDBEntryNotFound
+	} else if err != nil {
+		return err
+	}
+	if err := txn.Delete([]byte(key)); err != nil {
+		return err
+	}
+	loaded, err := readStoreState(txn)
+	if err != nil {
+		return fmt.Errorf("%w: edit would make application data unreadable: %v", errDBEntryInvalid, err)
+	}
+	normalized := cloneState(loaded)
+	setDefaults(&normalized)
+	if err := persistStateTxn(txn, &loaded, &normalized); err != nil {
+		return err
+	}
+	if err := txn.Commit(); err != nil {
+		return err
+	}
+	store.state = normalized
+	return nil
+}
+
+func dbEntryErrorStatus(err error) int {
+	switch {
+	case errors.Is(err, errDBEntryNotFound):
+		return http.StatusNotFound
+	case errors.Is(err, errDBEntryExists):
+		return http.StatusConflict
+	case errors.Is(err, errDBEntryInvalid):
+		return http.StatusBadRequest
+	default:
+		return http.StatusInternalServerError
+	}
+}
+
+func dbEntryHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPut && r.Method != http.MethodDelete {
+		jsonOut(w, http.StatusMethodNotAllowed, map[string]string{"error": "Method not allowed"})
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 2*maxDBEntryValueBytes)
+	if r.Method == http.MethodPut {
+		var input struct {
+			OriginalKey string `json:"originalKey"`
+			Key         string `json:"key"`
+			ValueBase64 string `json:"valueBase64"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Invalid JSON"})
+			return
+		}
+		value, err := base64.StdEncoding.DecodeString(input.ValueBase64)
+		if err != nil || len(value) > maxDBEntryValueBytes {
+			jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Value must be valid base64 of at most 1 MiB"})
+			return
+		}
+		if err := writeDBEntry(appStore, input.OriginalKey, input.Key, value); err != nil {
+			jsonOut(w, dbEntryErrorStatus(err), map[string]string{"error": err.Error()})
+			return
+		}
+		jsonOut(w, http.StatusOK, map[string]bool{"ok": true})
+		return
+	}
+
+	var input struct {
+		Key string `json:"key"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Invalid JSON"})
+		return
+	}
+	if err := deleteDBEntry(appStore, input.Key); err != nil {
+		jsonOut(w, dbEntryErrorStatus(err), map[string]string{"error": err.Error()})
+		return
+	}
+	jsonOut(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 func normalizeURL(raw string) string {

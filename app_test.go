@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +14,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	"github.com/dgraph-io/badger/v4"
 )
 
 func TestRefreshMissingFaviconsStoresDeclaredIcon(t *testing.T) {
@@ -168,5 +172,155 @@ func TestExportPreservesSingleRootFolder(t *testing.T) {
 	output := strings.Join(exportNodes(state, nil, 1), "\n")
 	if !strings.Contains(output, "<H3>Favorites</H3>") || !strings.Contains(output, `HREF="https://example.com">Example</A>`) {
 		t.Fatalf("export did not retain the root folder and nested bookmark: %s", output)
+	}
+}
+
+func TestDBEntryHandlersPaginateAndKeepStoreSynchronized(t *testing.T) {
+	oldStore := appStore
+	store, err := openStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	appStore = store
+	t.Cleanup(func() {
+		_ = store.db.Close()
+		appStore = oldStore
+	})
+
+	for key, value := range map[string][]byte{
+		"db-test:a": []byte("alpha"),
+		"db-test:b": []byte{0, 1, 2},
+		"db-test:c": []byte("charlie"),
+	} {
+		if err := writeDBEntry(store, "", key, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	request := httptest.NewRequest(http.MethodGet, "/api/db/entries?prefix=db-test%3A&limit=2", nil)
+	response := httptest.NewRecorder()
+	dbEntriesHandler(response, request)
+	var page struct {
+		Entries    []dbEntry `json:"entries"`
+		NextCursor string    `json:"nextCursor"`
+		HasMore    bool      `json:"hasMore"`
+	}
+	if response.Code != http.StatusOK {
+		t.Fatalf("list returned %d: %s", response.Code, response.Body.String())
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Entries) != 2 || page.Entries[0].Key != "db-test:a" ||
+		page.Entries[1].Key != "db-test:b" || !page.HasMore || page.NextCursor != "db-test:b" {
+		t.Fatalf("unexpected first database page: %+v", page)
+	}
+	if decoded, err := base64.StdEncoding.DecodeString(page.Entries[1].ValueBase64); err != nil ||
+		!bytes.Equal(decoded, []byte{0, 1, 2}) {
+		t.Fatalf("binary value did not round-trip: %v, %v", decoded, err)
+	}
+
+	request = httptest.NewRequest(http.MethodGet,
+		"/api/db/entries?prefix=db-test%3A&cursor="+url.QueryEscape(page.NextCursor)+"&limit=2", nil)
+	response = httptest.NewRecorder()
+	dbEntriesHandler(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("second page returned %d: %s", response.Code, response.Body.String())
+	}
+	page = struct {
+		Entries    []dbEntry `json:"entries"`
+		NextCursor string    `json:"nextCursor"`
+		HasMore    bool      `json:"hasMore"`
+	}{}
+	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Entries) != 1 || page.Entries[0].Key != "db-test:c" || page.HasMore {
+		t.Fatalf("unexpected second database page: %+v", page)
+	}
+
+	if err := appStore.Update(func(state *AppState) error {
+		state.Nodes[1] = Node{ID: 1, Kind: "bookmark", Name: "Before"}
+		state.NextID = 2
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	updatedNode, err := json.Marshal(Node{ID: 1, Kind: "bookmark", Name: "After"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := json.Marshal(map[string]string{
+		"originalKey": "node:1", "key": "node:1",
+		"valueBase64": base64.StdEncoding.EncodeToString(updatedNode),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response = httptest.NewRecorder()
+	dbEntryHandler(response, httptest.NewRequest(http.MethodPut, "/api/db/entry", bytes.NewReader(body)))
+	if response.Code != http.StatusOK {
+		t.Fatalf("valid edit returned %d: %s", response.Code, response.Body.String())
+	}
+	if node, exists := appStore.Node(1); !exists || node.Name != "After" {
+		t.Fatalf("raw database edit did not update the in-memory store: %+v", node)
+	}
+
+	body, err = json.Marshal(map[string]string{
+		"originalKey": "node:1", "key": "node:1",
+		"valueBase64": base64.StdEncoding.EncodeToString([]byte("not json")),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response = httptest.NewRecorder()
+	dbEntryHandler(response, httptest.NewRequest(http.MethodPut, "/api/db/entry", bytes.NewReader(body)))
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("invalid application record returned %d: %s", response.Code, response.Body.String())
+	}
+	if node, exists := appStore.Node(1); !exists || node.Name != "After" {
+		t.Fatalf("rejected edit changed the in-memory store: %+v", node)
+	}
+	if err := store.db.View(func(txn *badger.Txn) error {
+		item, err := txn.Get([]byte("node:1"))
+		if err != nil {
+			return err
+		}
+		return item.Value(func(value []byte) error {
+			if !bytes.Equal(value, updatedNode) {
+				return fmt.Errorf("rejected edit changed the persisted record: %s", value)
+			}
+			return nil
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	body, err = json.Marshal(map[string]string{"originalKey": "db-test:a", "key": "db-test:renamed",
+		"valueBase64": base64.StdEncoding.EncodeToString([]byte("renamed"))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response = httptest.NewRecorder()
+	dbEntryHandler(response, httptest.NewRequest(http.MethodPut, "/api/db/entry", bytes.NewReader(body)))
+	if response.Code != http.StatusOK {
+		t.Fatalf("rename returned %d: %s", response.Code, response.Body.String())
+	}
+	body, err = json.Marshal(map[string]string{"key": "db-test:renamed"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response = httptest.NewRecorder()
+	dbEntryHandler(response, httptest.NewRequest(http.MethodDelete, "/api/db/entry", bytes.NewReader(body)))
+	if response.Code != http.StatusOK {
+		t.Fatalf("delete returned %d: %s", response.Code, response.Body.String())
+	}
+	if err := store.db.View(func(txn *badger.Txn) error {
+		if _, err := txn.Get([]byte("db-test:renamed")); !errors.Is(err, badger.ErrKeyNotFound) {
+			return fmt.Errorf("renamed key still exists: %w", err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

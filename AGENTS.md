@@ -46,6 +46,9 @@ Keep the frontend dependency-free and the runtime lightweight.
   Firefox; preserve the stored folder hierarchy in exports.
 - The default bookmark icon and browser-tab icon can be reset to the project
   SVG. Respect the separate General, Appearance, and Search settings tabs.
+- The BadgerDB viewer/editor is a dedicated `/db` page linked from the bottom
+  of **Settings → General**. Keep raw entry edits synchronized with the
+  in-memory store and reject mutations that make application records unreadable.
 
 ## Development and validation
 
