@@ -8,13 +8,19 @@ Keep the frontend dependency-free and the runtime lightweight.
 
 ## Project layout
 
-- `app.go` contains the HTTP server, JSON APIs, BadgerDB store, import/export,
+- `backend/app.go` contains the HTTP server, JSON APIs, BadgerDB store, import/export,
   bookmark favicon retrieval, and search-site icon caching.
-- `templates/index.html` defines the page and dialogs.
-- `static/app.js` handles the bookmark tree, search, settings, keyboard
+- `backend/widgets.go` contains the widget catalog, settings-backed widget APIs, and
+  bounded server-side HTTP/JSON, RSS/Atom, and iCalendar data loaders, plus
+  the initial service-specific adapters.
+- `backend/widgets_adapter_registry.go` registers additional native service adapters;
+  keep each adapter's typed options, data mapping, and focused HTTP tests
+  together in its own Go files.
+- `backend/templates/index.html` defines the page and dialogs.
+- `backend/static/app.js` handles the bookmark tree, search, settings, keyboard
   navigation, and drag-and-drop.
-- `static/app.css` contains page and interaction styling.
-- `static/default-icon.svg` is the project favicon and the default bookmark
+- `backend/static/app.css` contains page and interaction styling.
+- `backend/static/default-icon.svg` is the project favicon and the default bookmark
   fallback icon.
 - `docker-compose.yml` deploys the published `latest` image on port 8090.
 
@@ -22,10 +28,11 @@ Keep the frontend dependency-free and the runtime lightweight.
 
 - The application serves plain HTTP on port `8090`.
 - `HOST_URL` defaults the home button destination; the user can override it in
-  **Settings → General**.
+  **Settings → General**, where the home button can also be hidden.
 - `/data` is the persistent bind-mounted directory. BadgerDB is stored in
   `/data/badger`; favicon, custom icon, search-site icon, and background assets
-  are stored in their respective subdirectories.
+  are stored in their respective subdirectories. Themed service icons are
+  cached in `/data/widget-icons`.
 - Preserve `/data` when rebuilding or replacing the container. Do not delete
   user data as part of routine development or testing.
 - BadgerDB is intentional; do not reintroduce SQLite or data migrations unless
@@ -46,6 +53,35 @@ Keep the frontend dependency-free and the runtime lightweight.
   Firefox; preserve the stored folder hierarchy in exports.
 - The default bookmark icon and browser-tab icon can be reset to the project
   SVG. Respect the separate General, Appearance, and Search settings tabs.
+- Widgets are stored in the `widget_configs` setting and managed through
+  `/api/widgets`; keep widget API credentials out of normal settings/widget
+  responses. Configured service endpoints may be on the private network, so
+  retain response-size and timeout bounds and document access restrictions.
+- The Widgets settings tab controls zero to three optional widget pages and
+  themed service icons. Keep widget page selection, draggable order, and
+  resizable dimensions (one to four columns by one to three rows) synchronized
+  with the API; resizing is available in the context menu and editor, not on
+  card buttons. New widgets default to four by one, while Calendar defaults to
+  four by three.
+- Calendar events come from Sonarr and Radarr widgets or URLs/API keys configured
+  directly in the Calendar widget, with an optional iCalendar feed. Preserve
+  monthly and agenda views, event limits, timezone and iCalendar display
+  options. Calendar event rows link to release pages using configured href
+  base URLs and distinguish Sonarr from Radarr. Calendar requests must keep the
+  usual timeout and response-size limits.
+- Keep documented per-service widget options functional in their adapters, not
+  just visible in the editor. This includes Custom API request/mapping modes,
+  Home Assistant custom values, themed RSS feed layouts, media playback
+  controls, and Portainer's Docker/Kubernetes modes. AdGuard's average DNS
+  latency is a service-specific statistic; do not add generic health checks.
+- On the main page, keep bookmarks centered with transparent widget areas to
+  either side; on numbered pages, widgets use the full content width. Apply
+  appearance styling to each widget card, not to the widget-area containers,
+  and stack widgets below bookmarks on mobile.
+- Keep widget creation in the shared type picker, display-field selection as
+  checkboxes capped at four, and drag/drop available over both cards and empty
+  widget-grid space. Tracearr summaries must omit bandwidth metrics.
+- Keep bookmark import/export in **Settings → General**, not in the page header.
 - The BadgerDB viewer/editor is a dedicated `/db` page linked from the bottom
   of **Settings → General**. Keep raw entry edits synchronized with the
   in-memory store and reject mutations that make application records unreadable.
@@ -56,7 +92,7 @@ Run focused checks after changing related code:
 
 ```sh
 go test ./...
-node --check static/app.js
+node --check backend/static/app.js
 git diff --check
 docker build -t simplemark:test .
 docker run --rm --name simplemark-test \

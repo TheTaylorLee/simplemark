@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Simplemark</title>
   <link id="page-icon" rel="icon" href="/static/default-icon.svg?v=2">
-  <link rel="stylesheet" href="/static/app.css">
+  <link rel="stylesheet" href="/static/app.css?v=10">
 </head>
 <body>
   <header class="topbar">
@@ -14,30 +14,37 @@
         <path d="m3 10.5 9-7.25 9 7.25M5.5 9v11h13V9M9.5 20v-6h5v6"/>
       </svg>
     </a>
+    <nav id="widget-page-nav" class="widget-page-nav" aria-label="Widget pages" hidden></nav>
     <div class="search-wrap">
       <input id="search" type="search" placeholder="Search..." autocomplete="off">
       <button id="clear-search" aria-label="Clear search" title="Clear search" hidden>&times;</button>
       <div id="search-site-row" class="search-site-row" aria-label="Search other sites" hidden></div>
     </div>
     <div class="actions">
-      <button id="add-bookmark-button" type="button" aria-label="Add bookmark" title="Add bookmark">
+      <button id="add-button" type="button" aria-label="Add item" title="Add item">
         <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <path d="M7.5 3.75h9A1.75 1.75 0 0 1 18.25 5.5V21L12 17.4 5.75 21V5.5A1.75 1.75 0 0 1 7.5 3.75Z"/>
-          <path class="action-icon-plus" d="M12 8.5v5M9.5 11h5"/>
+          <path d="M12 4.5v15M4.5 12h15"/>
         </svg>
       </button>
-      <button id="add-folder-button" type="button" aria-label="Add folder" title="Add folder">
-        <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <path d="M3.5 6.25c0-.97.78-1.75 1.75-1.75h4.2l2 2h7.3c.97 0 1.75.78 1.75 1.75v9.5c0 .97-.78 1.75-1.75 1.75H5.25c-.97 0-1.75-.78-1.75-1.75Z"/>
-          <path class="action-icon-plus" d="M12 9v6m-3-3h6"/>
-        </svg>
-      </button>
-      <button id="import-export-button" title="Import or export">Import / Export</button>
       <button id="settings-button" title="Settings">Settings</button>
     </div>
+    <button id="mobile-actions-button" type="button" aria-label="Open actions menu" aria-expanded="false" title="Actions">
+      <span aria-hidden="true">&#8942;</span>
+    </button>
   </header>
-  <main id="bookmark-shell">
-    <div id="bookmark-list" aria-live="polite"></div>
+  <main id="dashboard-shell">
+    <section id="bookmark-panel" class="dashboard-panel" aria-label="Bookmarks">
+      <div id="bookmark-list" aria-live="polite"></div>
+    </section>
+    <section id="left-widget-panel" class="widget-area" aria-label="Left widgets">
+      <div id="left-widget-list"></div>
+    </section>
+    <section id="right-widget-panel" class="widget-area" aria-label="Right widgets">
+      <div id="right-widget-list"></div>
+    </section>
+    <section id="page-widget-panel" class="widget-area" aria-label="Page widgets" hidden>
+      <div id="page-widget-list"></div>
+    </section>
   </main>
 
   <div id="context-menu" class="context-menu" hidden>
@@ -47,6 +54,30 @@
     <button data-action="delete">Delete</button>
     <button data-action="move">Move</button>
   </div>
+  <div id="widget-context-menu" class="context-menu" hidden></div>
+
+  <dialog id="add-menu-dialog">
+    <form>
+      <h2>Add to Simplemark</h2>
+      <div class="add-choice-list">
+        <button type="button" id="add-bookmark-choice">Bookmark</button>
+        <button type="button" id="add-folder-choice">Bookmark folder</button>
+        <button type="button" id="add-widget-choice">Widget</button>
+      </div>
+      <div class="dialog-actions"><button type="button" data-close>Cancel</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="widget-type-dialog">
+    <form>
+      <h2>Add widget</h2>
+      <label>Widget type<select id="widget-type-select"></select></label>
+      <div class="dialog-actions">
+        <button type="button" data-close>Cancel</button>
+        <button type="button" id="choose-widget-type">Continue</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="node-dialog">
     <form id="node-form">
@@ -76,11 +107,14 @@
         <button type="button" role="tab" aria-selected="true" data-settings-tab="general">General</button>
         <button type="button" role="tab" aria-selected="false" data-settings-tab="appearance">Appearance</button>
         <button type="button" role="tab" aria-selected="false" data-settings-tab="search">Search</button>
+        <button type="button" role="tab" aria-selected="false" data-settings-tab="widgets">Widgets</button>
       </nav>
       <div id="general-settings-panel" class="settings-panel" role="tabpanel">
         <section>
           <h3>Navigation</h3>
           <label>Home button URL<input id="home-url" type="url" required></label>
+          <label class="settings-checkbox"><input id="show-home-button" type="checkbox">Show home button</label>
+          <button type="button" id="open-import-export-settings">Import / Export bookmarks</button>
         </section>
         <a id="open-db-button" class="settings-db-button" href="/db" target="_blank" rel="noopener">Open DB</a>
       </div>
@@ -98,6 +132,7 @@
           </div>
           <div id="background-image-settings">
             <label>Image opacity <span id="background-opacity-value"></span><input type="range" min="0" max="100" id="background-opacity"></label>
+            <label>Wallpaper brightness <span id="wallpaper-brightness-value"></span><input type="range" min="0" max="200" id="wallpaper-brightness"></label>
             <label>Upload background<input type="file" id="background-upload" accept="image/*"></label>
             <button type="button" id="upload-background">Upload</button>
             <div id="background-grid" class="background-grid"></div>
@@ -140,7 +175,47 @@
           <button type="button" id="add-search-site">Add search site</button>
         </section>
       </div>
+      <div id="widgets-settings-panel" class="settings-panel" role="tabpanel" hidden>
+        <section>
+          <h3>Widget pages</h3>
+          <label>Additional numbered pages
+            <select id="widget-page-count">
+              <option value="0">0 pages</option>
+              <option value="1">1 page</option>
+              <option value="2">2 pages</option>
+              <option value="3">3 pages</option>
+            </select>
+          </label>
+          <p class="settings-help">Page shortcuts: Alt+0 for the main page, Alt+1 through Alt+3 for enabled pages. Shortcuts are inactive while typing.</p>
+          <label>Widget icon style
+            <select id="widget-icon-style">
+              <option value="colored">Colored</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </label>
+        </section>
+        <section>
+          <h3>Add a widget</h3>
+          <button type="button" id="create-widget-button">Add widget</button>
+        </section>
+        <section>
+          <h3>Configured widgets</h3>
+          <div id="widget-settings-list" class="widget-settings-list"></div>
+        </section>
+      </div>
       <div class="dialog-actions sticky-actions"><button type="button" data-close>Cancel</button><button type="button" id="apply-settings">Apply</button><button type="submit">Save</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="widget-dialog">
+    <form id="widget-form">
+      <h2 id="widget-dialog-title">Add widget</h2>
+      <div id="widget-form-fields" class="widget-form-fields"></div>
+      <div class="dialog-actions">
+        <button type="button" data-close>Cancel</button>
+        <button type="submit">Save widget</button>
+      </div>
     </form>
   </dialog>
 
@@ -155,6 +230,6 @@
     </form>
   </dialog>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=10"></script>
 </body>
 </html>

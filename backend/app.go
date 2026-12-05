@@ -69,7 +69,7 @@ type Store struct {
 }
 
 var appStore *Store
-var dataDir, faviconDir, backgroundDir, iconDir, searchIconDir string
+var dataDir, faviconDir, backgroundDir, iconDir, searchIconDir, widgetIconDir string
 var searchIconMu sync.Mutex
 
 func env(key, fallback string) string {
@@ -89,10 +89,11 @@ func defaultState() AppState {
 		NextID: 1,
 		Settings: Settings{
 			"background": "", "background_mode": "color", "background_color": "#111827",
-			"background_opacity": "100", "glass_enabled": "true", "glass_blur": "16",
+			"background_opacity": "100", "wallpaper_brightness": "100", "glass_enabled": "true", "glass_blur": "16",
 			"glass_color": "#1f2937", "glass_opacity": "55", "bookmark_text_color": "#ffffff",
 			"folder_text_color": "#ffffff", "default_icon": "", "web_icon": "",
-			"home_url": hostURL, "search_sites": defaultSearchSites,
+			"home_url": hostURL, "show_home_button": "true", "search_sites": defaultSearchSites,
+			"widget_pages": "0", "widget_icon_style": "colored",
 		},
 	}
 }
@@ -302,7 +303,8 @@ func main() {
 	backgroundDir = filepath.Join(dataDir, "backgrounds")
 	iconDir = filepath.Join(dataDir, "icons")
 	searchIconDir = filepath.Join(dataDir, "search-icons")
-	for _, directory := range []string{dataDir, faviconDir, backgroundDir, iconDir, searchIconDir} {
+	widgetIconDir = filepath.Join(dataDir, "widget-icons")
+	for _, directory := range []string{dataDir, faviconDir, backgroundDir, iconDir, searchIconDir, widgetIconDir} {
 		if err := os.MkdirAll(directory, 0755); err != nil {
 			log.Fatal(err)
 		}
@@ -313,6 +315,16 @@ func main() {
 		log.Fatal(err)
 	}
 	defer appStore.db.Close()
+	if err := appStore.Update(normalizeStoredWidgetConfigs); err != nil {
+		log.Fatal(err)
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		defer cancel()
+		if err := syncWidgetIcons(ctx, widgetIconDir); err != nil {
+			log.Printf("widget icon cache sync failed: %v", err)
+		}
+	}()
 
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServer(http.Dir("/app")))
@@ -323,6 +335,9 @@ func main() {
 	mux.HandleFunc("/api/nodes/reorder", reorderHandler)
 	mux.HandleFunc("/api/nodes/", nodeHandler)
 	mux.HandleFunc("/api/settings", settingsHandler)
+	mux.HandleFunc("/api/widgets/catalog", widgetCatalogHandler)
+	mux.HandleFunc("/api/widgets", widgetConfigsHandler)
+	mux.HandleFunc("/api/widgets/", widgetHandler)
 	mux.HandleFunc("/api/search-site-icon", searchSiteIconHandler)
 	mux.HandleFunc("/api/backgrounds", backgroundListHandler)
 	mux.HandleFunc("/api/backgrounds/", backgroundHandler)
@@ -1259,7 +1274,9 @@ func reorderHandler(w http.ResponseWriter, r *http.Request) {
 
 func settingsHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		jsonOut(w, http.StatusOK, appStore.Snapshot().Settings)
+		settings := appStore.Snapshot().Settings
+		delete(settings, widgetSettingsKey)
+		jsonOut(w, http.StatusOK, settings)
 		return
 	}
 	if r.Method != http.MethodPut {
@@ -1275,6 +1292,18 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Home URL must be an absolute HTTP or HTTPS URL"})
 		return
 	}
+	if showHomeButton, exists := input["show_home_button"]; exists && showHomeButton != "true" && showHomeButton != "false" {
+		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Show home button must be true or false"})
+		return
+	}
+	if brightness, exists := input["wallpaper_brightness"]; exists {
+		value, err := strconv.Atoi(brightness)
+		if err != nil || value < 0 || value > 200 {
+			jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Wallpaper brightness must be between 0 and 200"})
+			return
+		}
+		input["wallpaper_brightness"] = strconv.Itoa(value)
+	}
 	if rawSites, exists := input["search_sites"]; exists {
 		sites, err := parseSearchSites(rawSites)
 		if err != nil {
@@ -1288,12 +1317,25 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		input["search_sites"] = string(normalized)
 	}
+	if pages, exists := input["widget_pages"]; exists {
+		count, err := strconv.Atoi(pages)
+		if err != nil || count < 0 || count > 3 {
+			jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Additional widget pages must be between 0 and 3"})
+			return
+		}
+		input["widget_pages"] = strconv.Itoa(count)
+	}
+	if style, exists := input["widget_icon_style"]; exists && style != "colored" && style != "light" && style != "dark" {
+		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Widget icon style must be colored, light, or dark"})
+		return
+	}
 	allowed := map[string]bool{
 		"background": true, "background_mode": true, "background_color": true,
-		"background_opacity": true, "glass_enabled": true, "glass_blur": true,
+		"background_opacity": true, "wallpaper_brightness": true, "glass_enabled": true, "glass_blur": true,
 		"glass_color": true, "glass_opacity": true, "bookmark_text_color": true,
 		"folder_text_color": true, "default_icon": true, "web_icon": true,
-		"home_url": true, "search_sites": true,
+		"home_url": true, "show_home_button": true, "search_sites": true, "widget_pages": true,
+		"widget_icon_style": true,
 	}
 	err := appStore.Update(func(state *AppState) error {
 		for key, value := range input {
@@ -1307,7 +1349,9 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	jsonOut(w, http.StatusOK, appStore.Snapshot().Settings)
+	settings := appStore.Snapshot().Settings
+	delete(settings, widgetSettingsKey)
+	jsonOut(w, http.StatusOK, settings)
 }
 
 func parseSearchSites(raw string) ([]SearchSite, error) {

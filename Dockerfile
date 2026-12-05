@@ -2,16 +2,17 @@ FROM golang:1.23-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-COPY app.go .
-RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /simplemark .
+COPY backend/*.go ./backend/
+COPY backend/static/default-icon.svg ./backend/static/default-icon.svg
+RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /simplemark ./backend
 
 FROM alpine:3.20
 RUN apk add --no-cache ca-certificates
 WORKDIR /app
 COPY --from=build /simplemark /app/simplemark
-COPY templates /app/templates
-COPY static /app/static
-COPY templates/index.html /app/index.html
+COPY backend/templates /app/templates
+COPY backend/static /app/static
+COPY backend/templates/index.html /app/index.html
 
 ENV DATA_DIR=/data HOST_URL= PORT=8090
 VOLUME ["/data"]
