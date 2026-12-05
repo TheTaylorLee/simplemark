@@ -104,8 +104,13 @@
           </div>
         </section>
         <section>
-          <h3>Glass theme</h3>
-          <label><input type="checkbox" id="glass-enabled"> Enable glass blur</label>
+          <h3>Theme</h3>
+          <label>Style
+            <select id="theme-mode">
+              <option value="true">Glass theme</option>
+              <option value="false">No theme</option>
+            </select>
+          </label>
           <label>Blur amount <span id="glass-blur-value"></span><input type="range" min="0" max="40" id="glass-blur"></label>
           <label>Glass color<input type="color" id="glass-color"></label>
           <label>Glass opacity <span id="glass-opacity-value"></span><input type="range" min="0" max="100" id="glass-opacity"></label>

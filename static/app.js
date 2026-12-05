@@ -536,7 +536,7 @@ async function openSettings() {
   $("#background-mode").value = settings.background_mode || "color";
   $("#background-color").value = settings.background_color || "#111827";
   $("#background-opacity").value = settings.background_opacity ?? 100;
-  $("#glass-enabled").checked = settings.glass_enabled === "true";
+  $("#theme-mode").value = settings.glass_enabled === "true" ? "true" : "false";
   $("#glass-blur").value = settings.glass_blur || 16;
   $("#glass-color").value = settings.glass_color || "#1f2937";
   $("#glass-opacity").value = settings.glass_opacity || 55;
@@ -721,7 +721,7 @@ async function saveSettings(closeAfterSave) {
     background_mode: $("#background-mode").value,
     background_color: $("#background-color").value,
     background_opacity: $("#background-opacity").value,
-    glass_enabled: $("#glass-enabled").checked ? "true" : "false",
+    glass_enabled: $("#theme-mode").value,
     glass_blur: $("#glass-blur").value,
     glass_color: $("#glass-color").value,
     glass_opacity: $("#glass-opacity").value,
