@@ -52,19 +52,27 @@ button, input, select { font: inherit; }
   padding: 14px 20px;
   pointer-events: none;
 }
-.home-button {
-  grid-column: 1;
-  justify-self: start;
-  width: 42px;
-  height: 42px;
-  display: grid;
-  place-items: center;
+.widget-page-nav button, .home-button {
+  width: 34px;
+  height: 38px;
   border: 1px solid rgba(255,255,255,.16);
-  border-radius: 9px;
+  border-radius: 8px;
   color: #fff;
   background: var(--glass);
   backdrop-filter: blur(var(--glass-blur));
   -webkit-backdrop-filter: blur(var(--glass-blur));
+  box-shadow: none;
+  padding: 0;
+  font: inherit;
+  line-height: 1;
+  text-decoration: none;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.home-button {
+  grid-column: 1;
+  justify-self: start;
   pointer-events: auto;
 }
 .home-button[hidden] { display: none; }
@@ -76,19 +84,9 @@ button, input, select { font: inherit; }
   pointer-events: auto;
 }
 .widget-page-nav[hidden] { display: none; }
-.widget-page-nav button {
-  width: 34px;
-  height: 38px;
-  border: 1px solid rgba(255,255,255,.16);
-  border-radius: 8px;
-  color: #fff;
-  background: var(--glass);
-  backdrop-filter: blur(var(--glass-blur));
-  cursor: pointer;
-}
-.widget-page-nav button[aria-current="true"], .home-button[aria-current="page"] { background: rgba(255,255,255,.22); }
+.widget-page-nav button[aria-current="true"], .home-button[aria-current="page"] { background: linear-gradient(rgba(255,255,255,.12), rgba(255,255,255,.12)), var(--glass); border-color: rgba(255,255,255,.3); }
 .widget-page-nav button.widget-page-drop-target, .home-button.widget-page-drop-target { outline: 2px solid #60a5fa; outline-offset: 2px; }
-.home-icon { width: 23px; height: 23px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.home-icon { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .search-wrap {
   position: absolute;
   top: 14px;
@@ -712,11 +710,7 @@ dialog input[type="range"] { padding: 0; }
 .calendar-event-downloaded { order: 3; flex: 0 0 9px; width: 9px; height: 9px; border-radius: 50%; background: #4ade80; }
 .calendar-event-downloaded-placeholder { visibility: hidden; }
 .calendar-event-date { flex: 0 0 auto; color: color-mix(in srgb, var(--bookmark-text) 70%, transparent); }
-.widget-settings-list { display: grid; gap: 8px; }
-.widget-setting-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 8px; }
-.widget-setting-row > span { min-width: 0; overflow-wrap: anywhere; }
-.widget-setting-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; max-width: 100%; }
-.widget-setting-row button, .widget-form-fields > button, .widget-metrics-section > button, #create-widget-button {
+.widget-form-fields > button, .widget-metrics-section > button, #create-widget-button {
   min-height: 34px;
   padding: 5px 10px;
   border: 1px solid rgba(255,255,255,.16);
@@ -825,7 +819,7 @@ dialog input[type="range"] { padding: 0; }
     position: relative;
     height: auto;
     flex: 0 0 auto;
-    grid-template-columns: 42px minmax(max-content, auto) minmax(38px, 1fr);
+    grid-template-columns: 34px minmax(max-content, auto) minmax(38px, 1fr);
     grid-template-areas:
       "home pages actions"
       "search search search";
@@ -889,8 +883,6 @@ dialog input[type="range"] { padding: 0; }
   .widget-page-active #page-widget-panel { flex: 1 0 100%; max-height: none; }
   #bookmark-list { width: 100%; }
   .widget-column { grid-template-columns: repeat(8, minmax(0,1fr)); }
-  .widget-setting-row { grid-template-columns: minmax(0,1fr) auto; }
-  .widget-setting-actions { justify-content: flex-start; }
   .search-site-setting { grid-template-columns: 1fr auto auto auto; }
   .search-site-setting input[type="text"] { grid-column: 1 / -1; }
 }
@@ -898,11 +890,10 @@ dialog input[type="range"] { padding: 0; }
 @media (max-width: 430px) {
   .widget-column { grid-template-columns: repeat(8, minmax(0,1fr)); }
   .widget-layout-fields { grid-template-columns: 1fr; }
-  .widget-setting-row { grid-template-columns: minmax(0,1fr); }
-  .widget-setting-actions { justify-content: flex-start; }
   .settings-tabs { overflow-x: auto; }
   .widget-page-nav { gap: 3px; }
-  .widget-page-nav button { width: 28px; height: 34px; }
+  .widget-page-nav button, .home-button { width: 28px; height: 34px; }
+  .topbar { grid-template-columns: 28px minmax(max-content, auto) minmax(38px, 1fr); }
 }
 
 @media (max-width: 1200px) {

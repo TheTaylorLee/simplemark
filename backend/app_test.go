@@ -2365,7 +2365,7 @@ func TestWidgetCustomIconUploadPrecedenceResetAndWidgetCleanup(t *testing.T) {
 		return response
 	}
 
-	customSVG := `<svg xmlns="http://www.w3.org/2000/svg"><style>.mark { fill: #f00; }</style><path class="mark" d="M0 0"/></svg>`
+	customSVG := `<svg xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="mark"><stop offset="0" stop-color="#f00"/></linearGradient><filter id="soft"><feGaussianBlur stdDeviation="1"/></filter></defs><style>.mark { fill: url(#mark); filter: url('#soft'); }</style><path class="mark" d="M0 0"/></svg>`
 	response := upload(customSVG)
 	if response.Code != http.StatusOK {
 		t.Fatalf("custom icon upload returned %d: %s", response.Code, response.Body.String())
@@ -2401,8 +2401,26 @@ func TestWidgetCustomIconUploadPrecedenceResetAndWidgetCleanup(t *testing.T) {
 		t.Fatalf("custom widget icon was not isolated: %v", getResponse.Header())
 	}
 
-	if response := upload(`<svg><script>alert(1)</script></svg>`); response.Code != http.StatusBadRequest {
-		t.Fatalf("unsafe SVG upload returned %d; want %d", response.Code, http.StatusBadRequest)
+	unsafeSVG := `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><script>alert(1)</script><foreignObject><div/></foreignObject><image href="https://example.com/a.png"/><style>.a { fill: url(https://example.com/g.svg#m); }</style><path onload="alert(1)" d="M0 0" fill="url(#g)"/><a xlink:href="javascript:alert(1)"><rect/></a></svg>`
+	cleaned, err := sanitizeWidgetCustomSVG([]byte(unsafeSVG))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"script", "foreignObject", "example.com", "onload", "javascript"} {
+		if strings.Contains(string(cleaned), forbidden) {
+			t.Errorf("sanitized SVG still contains %q: %s", forbidden, cleaned)
+		}
+	}
+	for _, kept := range []string{`d="M0 0"`, `fill="url(#g)"`, "<rect>"} {
+		if !strings.Contains(string(cleaned), kept) {
+			t.Errorf("sanitized SVG lost %q: %s", kept, cleaned)
+		}
+	}
+	if _, _, err := validateWidgetCustomIcon(cleaned); err != nil {
+		t.Errorf("sanitized SVG failed validation: %v", err)
+	}
+	if response := upload(unsafeSVG); response.Code != http.StatusOK {
+		t.Errorf("unsafe SVG upload returned %d; want sanitized acceptance", response.Code)
 	}
 
 	resetResponse := httptest.NewRecorder()

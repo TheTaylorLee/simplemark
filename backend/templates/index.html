@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Simplemark</title>
   <link id="page-icon" rel="icon" href="/static/default-icon.svg?v=2">
-  <link rel="stylesheet" href="/static/app.css?v=26">
+  <link rel="stylesheet" href="/static/app.css?v=30">
 </head>
 <body>
   <header class="topbar">
@@ -74,6 +74,7 @@
     <form id="widget-section-form">
       <h2 id="widget-section-title">Add widget section</h2>
       <label>Section title<input id="widget-section-name" maxlength="120" required></label>
+      <label class="settings-checkbox"><input id="widget-section-collapsed" type="checkbox">Collapsed by default</label>
       <div class="dialog-actions"><button type="button" data-close>Cancel</button><button type="submit">Save</button></div>
     </form>
   </dialog>
@@ -251,11 +252,6 @@
           <h3>Add a widget</h3>
           <button type="button" id="create-widget-button">Add widget</button>
         </section>
-        <section>
-          <h3>Configured widgets</h3>
-          <p class="settings-help">Upload an SVG, PNG, JPEG, or GIF icon for an individual widget, or reset it to the matched service icon.</p>
-          <div id="widget-settings-list" class="widget-settings-list"></div>
-        </section>
       </div>
       <div class="dialog-actions sticky-actions"><button type="button" data-close>Cancel</button><button type="button" id="apply-settings">Apply</button><button type="submit">Save</button></div>
     </form>
@@ -289,6 +285,6 @@
     </svg>
   </button>
   <script src="/static/password-peek.js?v=1"></script>
-  <script src="/static/app.js?v=26"></script>
+  <script src="/static/app.js?v=28"></script>
 </body>
 </html>

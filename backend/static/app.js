@@ -250,7 +250,7 @@ function renderWidgetSection(section, items) {
     event.preventDefault();
     event.stopPropagation();
     showWidgetContextMenu(event, [
-      {label: "Rename section", run: () => openWidgetSectionDialog(section)},
+      {label: "Edit section", run: () => openWidgetSectionDialog(section)},
       {label: "Delete section", run: () => {
         deletingSectionId = section.id;
         $("#widget-section-delete-message").textContent = `Delete "${section.name}"? Choose whether to keep its items or delete them too.`;
@@ -362,7 +362,6 @@ function renderWidget(widget) {
           await api(`/api/widgets/${encodeURIComponent(widget.id)}`, {method: "DELETE"});
           invalidateWidgetCache(widget);
           await load();
-          renderWidgetSettingsList();
         } catch (error) {
           alert(error.message);
         }
@@ -1654,7 +1653,6 @@ async function openSettings() {
   await renderBackgrounds();
   renderSearchSites();
   renderWidgetTypeOptions();
-  renderWidgetSettingsList();
   selectSettingsTab("general");
   $("#default-icon-preview").textContent = settings.default_icon ? "Custom bookmark fallback icon selected" : "Using project default icon";
   $("#web-icon-preview").textContent = settings.web_icon ? "Custom webpage icon selected" : "Using project default tab icon";
@@ -1795,90 +1793,6 @@ async function uploadWidgetIcon(widgetId, file) {
 
 async function resetWidgetIcon(widgetId) {
   return api(`/api/widgets/${encodeURIComponent(widgetId)}/icon`, {method:"DELETE"});
-}
-
-function renderWidgetSettingsList() {
-  const list = $("#widget-settings-list");
-  list.replaceChildren();
-  const configuredWidgets = widgets.filter(widget => widget.type !== "section");
-  if (!configuredWidgets.length) {
-    const empty = document.createElement("p");
-    empty.className = "settings-help";
-    empty.textContent = "No widgets configured.";
-    list.appendChild(empty);
-    return;
-  }
-  for (const widget of configuredWidgets.sort((a, b) => a.page - b.page || a.sortOrder - b.sortOrder)) {
-    const row = document.createElement("div");
-    row.className = "widget-setting-row";
-    const label = document.createElement("span");
-    const definition = widgetCatalog.find(item => item.type === widget.type);
-    label.textContent = `${widget.name} · ${definition?.name || widget.type} · ${widget.page === 0 ? "Home" : `Page ${widget.page - 1}`}`;
-    const actions = document.createElement("div");
-    actions.className = "widget-setting-actions";
-    const iconInput = document.createElement("input");
-    iconInput.type = "file";
-    iconInput.accept = ".svg,image/png,image/jpeg,image/gif";
-    iconInput.hidden = true;
-    const uploadIcon = document.createElement("button");
-    uploadIcon.type = "button";
-    uploadIcon.textContent = widget.customIcon ? "Replace icon" : "Upload icon";
-    uploadIcon.title = `Upload an icon for ${widget.name}`;
-    uploadIcon.onclick = () => iconInput.click();
-    iconInput.onchange = async () => {
-      const file = iconInput.files?.[0];
-      if (!file) return;
-      try {
-        await uploadWidgetIcon(widget.id, file);
-        await load();
-        renderWidgetSettingsList();
-      } catch (error) {
-        alert(error.message);
-      } finally {
-        iconInput.value = "";
-      }
-    };
-    actions.append(uploadIcon, iconInput);
-    if (widget.customIcon) {
-      const resetIcon = document.createElement("button");
-      resetIcon.type = "button";
-      resetIcon.textContent = "Reset icon";
-      resetIcon.title = widget.type === "shortcut"
-        ? `Use the site favicon for ${widget.name}`
-        : `Use the cached service icon for ${widget.name}`;
-      resetIcon.onclick = async () => {
-        try {
-          await resetWidgetIcon(widget.id);
-          await load();
-          renderWidgetSettingsList();
-        } catch (error) {
-          alert(error.message);
-        }
-      };
-      actions.appendChild(resetIcon);
-    }
-    const edit = document.createElement("button");
-    edit.type = "button";
-    edit.textContent = "Edit";
-    edit.onclick = () => openWidgetDialog(widget.type, widget);
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.textContent = "Remove";
-    remove.onclick = async () => {
-      if (!confirm(`Remove "${widget.name}"?`)) return;
-      try {
-        await api(`/api/widgets/${encodeURIComponent(widget.id)}`, { method: "DELETE" });
-        invalidateWidgetCache(widget);
-        await load();
-        renderWidgetSettingsList();
-      } catch (error) {
-        alert(error.message);
-      }
-    };
-    actions.append(edit, remove);
-    row.append(label, actions);
-    list.appendChild(row);
-  }
 }
 
 function addWidgetFormControl(parent, option, value = "") {
@@ -2334,8 +2248,9 @@ $("#add-shortcut-choice").onclick = () => {
 };
 function openWidgetSectionDialog(section = null) {
   editingSectionId = section?.id || null;
-  $("#widget-section-title").textContent = section ? "Rename widget section" : "Add widget section";
+  $("#widget-section-title").textContent = section ? "Edit widget section" : "Add widget section";
   $("#widget-section-name").value = section?.name || "";
+  $("#widget-section-collapsed").checked = Boolean(section?.collapsed);
   $("#widget-section-dialog").showModal();
   $("#widget-section-name").focus();
 }
@@ -2350,6 +2265,7 @@ $("#widget-section-form").onsubmit = async event => {
   const section = {
     ...(existing || {type: "section", page: activeWidgetPage, side: activeWidgetPage === 0 ? "left" : "", width: 4, height: 1}),
     name: $("#widget-section-name").value.trim(),
+    collapsed: $("#widget-section-collapsed").checked,
   };
   if (!section.name) {
     alert("Enter a section title.");
@@ -2486,9 +2402,8 @@ $("#widget-form").onsubmit = async event => {
   } catch (error) {
     try {
       await load();
-      renderWidgetSettingsList();
     } catch (refreshError) {
-      alert(`Widget settings were saved, but the widget list could not be refreshed: ${refreshError.message}`);
+      alert(`Widget settings were saved, but the dashboard could not be refreshed: ${refreshError.message}`);
       return;
     }
     alert(`Widget settings were saved, but the custom icon could not be updated: ${error.message}`);
@@ -2502,7 +2417,6 @@ $("#widget-form").onsubmit = async event => {
   pendingWidgetSide = widget.side || "";
   try {
     await load();
-    renderWidgetSettingsList();
   } catch (error) {
     alert(`Widget settings were saved, but the dashboard could not be refreshed: ${error.message}`);
   }

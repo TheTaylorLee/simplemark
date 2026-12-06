@@ -1169,6 +1169,12 @@ func uploadWidgetCustomIcon(w http.ResponseWriter, r *http.Request, widget Widge
 		jsonOut(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "Icon upload exceeds the 5 MB limit"})
 		return
 	}
+	if bytes.Contains(bytes.ToLower(body), []byte("<svg")) && validateWidgetCustomSVG(body) != nil {
+		if body, err = sanitizeWidgetCustomSVG(body); err != nil {
+			jsonOut(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+	}
 	extension, contentType, err := validateWidgetCustomIcon(body)
 	if err != nil {
 		jsonOut(w, http.StatusBadRequest, map[string]string{"error": err.Error()})

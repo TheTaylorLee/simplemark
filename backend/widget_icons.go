@@ -452,7 +452,8 @@ func validateWidgetCustomSVG(body []byte) error {
 			for _, attribute := range value.Attr {
 				key := strings.ToLower(attribute.Name.Local)
 				content := strings.ToLower(strings.TrimSpace(attribute.Value))
-				if strings.HasPrefix(key, "on") || key == "base" || strings.Contains(content, "url(") {
+				if strings.HasPrefix(key, "on") || key == "base" ||
+					(strings.Contains(content, "url(") && !svgURLsAreFragmentOnly(content)) {
 					return errors.New("Icon SVG contains unsupported active content")
 				}
 				if key == "href" && content != "" && !strings.HasPrefix(content, "#") {
@@ -466,7 +467,8 @@ func validateWidgetCustomSVG(body []byte) error {
 		case xml.CharData:
 			if inStyle {
 				content := strings.ToLower(string(value))
-				if strings.Contains(content, "url(") || strings.Contains(content, "@import") || strings.Contains(content, "expression(") || strings.Contains(content, "javascript:") {
+				if !svgURLsAreFragmentOnly(content) || strings.Contains(content, "@import") ||
+					strings.Contains(content, "expression(") || strings.Contains(content, "javascript:") {
 					return errors.New("Icon SVG contains unsupported active content")
 				}
 			}
@@ -482,4 +484,121 @@ func validateWidgetCustomSVG(body []byte) error {
 		return errors.New("Icon SVG is empty")
 	}
 	return nil
+}
+
+func svgURLsAreFragmentOnly(content string) bool {
+	for {
+		start := strings.Index(content, "url(")
+		if start < 0 {
+			return true
+		}
+		referenceStart := start + len("url(")
+		end := strings.IndexByte(content[referenceStart:], ')')
+		if end < 0 {
+			return false
+		}
+		end += referenceStart
+		reference := strings.Trim(strings.TrimSpace(content[referenceStart:end]), `"'`)
+		if len(reference) < 2 || reference[0] != '#' {
+			return false
+		}
+		for _, character := range reference[1:] {
+			if !unicode.IsLetter(character) && !unicode.IsDigit(character) &&
+				!strings.ContainsRune("_:.-", character) {
+				return false
+			}
+		}
+		content = content[end+1:]
+	}
+}
+
+// sanitizeWidgetCustomSVG removes active content (scripts, event handlers,
+// external references, unsafe styles) from an SVG so it can still be used.
+func sanitizeWidgetCustomSVG(body []byte) ([]byte, error) {
+	decoder := xml.NewDecoder(bytes.NewReader(body))
+	var out bytes.Buffer
+	rootFound := false
+	skipDepth := 0
+	inStyle := false
+	qualified := func(name xml.Name) string {
+		if name.Space != "" {
+			return name.Space + ":" + name.Local
+		}
+		return name.Local
+	}
+	for {
+		token, err := decoder.RawToken()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, errors.New("Icon SVG is not valid XML")
+		}
+		switch value := token.(type) {
+		case xml.StartElement:
+			name := strings.ToLower(value.Name.Local)
+			if !rootFound {
+				if name != "svg" {
+					return nil, errors.New("Icon SVG must have an SVG root element")
+				}
+				rootFound = true
+			}
+			drop := skipDepth > 0 || name == "script" || name == "foreignobject"
+			if !drop && (name == "set" || name == "animate") {
+				for _, attribute := range value.Attr {
+					if strings.Contains(strings.ToLower(attribute.Name.Local+attribute.Value), "href") {
+						drop = true
+					}
+				}
+			}
+			if drop {
+				skipDepth++
+				continue
+			}
+			if name == "style" {
+				inStyle = true
+			}
+			out.WriteString("<" + qualified(value.Name))
+			for _, attribute := range value.Attr {
+				key := strings.ToLower(attribute.Name.Local)
+				content := strings.ToLower(strings.TrimSpace(attribute.Value))
+				isNamespace := attribute.Name.Space == "xmlns" || (attribute.Name.Space == "" && key == "xmlns")
+				if !isNamespace && (strings.HasPrefix(key, "on") || key == "base" ||
+					strings.Contains(content, "javascript:") ||
+					(strings.Contains(content, "url(") && !svgURLsAreFragmentOnly(content)) ||
+					(key == "href" && content != "" && !strings.HasPrefix(content, "#"))) {
+					continue
+				}
+				out.WriteString(" " + qualified(attribute.Name) + `="`)
+				xml.EscapeText(&out, []byte(attribute.Value))
+				out.WriteString(`"`)
+			}
+			out.WriteString(">")
+		case xml.EndElement:
+			if skipDepth > 0 {
+				skipDepth--
+				continue
+			}
+			if strings.EqualFold(value.Name.Local, "style") {
+				inStyle = false
+			}
+			out.WriteString("</" + qualified(value.Name) + ">")
+		case xml.CharData:
+			if skipDepth > 0 {
+				continue
+			}
+			if inStyle {
+				content := strings.ToLower(string(value))
+				if !svgURLsAreFragmentOnly(content) || strings.Contains(content, "@import") ||
+					strings.Contains(content, "expression(") || strings.Contains(content, "javascript:") {
+					continue
+				}
+			}
+			xml.EscapeText(&out, value)
+		}
+	}
+	if !rootFound {
+		return nil, errors.New("Icon SVG is empty")
+	}
+	return out.Bytes(), nil
 }
