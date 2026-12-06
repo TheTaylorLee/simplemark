@@ -45,7 +45,7 @@ Keep the frontend dependency-free and the runtime lightweight.
 - The folder editor offers a visual icon grid; preserve saved icon URLs,
   including icons outside the built-in choices, when editing or moving folders.
 - Bookmark links open in a new tab. Search-site URLs use `%s` as the query
-  placeholder; enabled sites are URL-sorted and exactly one enabled site is
+  placeholder; enabled sites follow the order set in Search settings and exactly one enabled site is
   selected as default when any are enabled. Google is the initial default.
 - Search-site favicon requests are limited to configured enabled sites and
   cached in `/data/search-icons`.

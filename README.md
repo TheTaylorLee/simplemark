@@ -24,7 +24,7 @@ Simplemark organizes bookmarks and folders in a searchable tree served in a simp
   performance monitoring is intentionally excluded.
 - Calendar rows identify Radarr cinema, digital, and physical releases.
 - Tracearr stream rows show the viewer, server, and playback progress.
-- Configurable search providers, backgrounds, colors, and icons.
+- Configurable, sortable search providers, backgrounds, colors, and icons.
 - Optional login and persistent BadgerDB storage. Service credentials are not
   encrypted at rest; use HTTPS and restrict network access.
 

@@ -431,7 +431,7 @@ dialog input[type="range"] { padding: 0; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
 .sticky-actions { position: sticky; bottom: 0; padding: 10px 0; background: rgba(29,35,44,.96); }
 .settings-tabs { display: flex; gap: 8px; border-bottom: 1px solid rgba(255,255,255,.14); }
-.settings-tabs button, #add-search-site, .search-site-remove {
+.settings-tabs button, #add-search-site, .search-site-remove, .search-site-order button {
   min-height: 36px;
   padding: 6px 12px;
   border: 1px solid rgba(255,255,255,.16);
@@ -486,11 +486,14 @@ dialog input[type="range"] { padding: 0; }
 }
 .settings-db-button:hover { background: rgba(255,255,255,.18); }
 .search-site-list { display: grid; gap: 8px; }
-.search-site-setting { display: grid; grid-template-columns: minmax(0,1fr) auto auto auto; align-items: center; gap: 8px; }
+.search-site-setting { display: grid; grid-template-columns: minmax(0,1fr) auto auto auto auto; align-items: center; gap: 8px; }
 .search-site-setting input[type="text"] { min-width: 0; }
 .search-site-enabled, .search-site-default { display: flex; align-items: center; gap: 5px; white-space: nowrap; }
 .search-site-enabled input, .search-site-default input { min-height: 0; }
 .search-site-remove { min-width: 38px; padding: 4px 8px; font-size: 18px; }
+.search-site-order { display: flex; gap: 4px; }
+.search-site-order button { min-width: 36px; padding: 4px 8px; }
+.search-site-order button:disabled { opacity: .4; cursor: default; }
 .background-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .background-thumb { position: relative; height: 72px; border: 2px solid transparent; border-radius: 7px; background-size: cover; background-position: center; cursor: pointer; }
 .background-thumb.selected { border-color: #fff; }
@@ -887,6 +890,8 @@ dialog input[type="range"] { padding: 0; }
   .widget-column { grid-template-columns: repeat(8, minmax(0,1fr)); }
   .widget-setting-row { grid-template-columns: minmax(0,1fr) auto; }
   .widget-setting-actions { justify-content: flex-start; }
+  .search-site-setting { grid-template-columns: 1fr auto auto auto; }
+  .search-site-setting input[type="text"] { grid-column: 1 / -1; }
 }
 
 @media (max-width: 430px) {
