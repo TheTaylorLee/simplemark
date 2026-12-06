@@ -710,6 +710,7 @@ dialog input[type="range"] { padding: 0; }
 .calendar-event-sonarr { background: rgba(56,189,248,.12); }
 .calendar-event-radarr { background: rgba(250,204,21,.12); }
 .calendar-event-downloaded { order: 3; flex: 0 0 9px; width: 9px; height: 9px; border-radius: 50%; background: #4ade80; }
+.calendar-event-downloaded-placeholder { visibility: hidden; }
 .calendar-event-date { flex: 0 0 auto; color: color-mix(in srgb, var(--bookmark-text) 70%, transparent); }
 .widget-settings-list { display: grid; gap: 8px; }
 .widget-setting-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 8px; }

@@ -9,13 +9,14 @@ class Element {
     this.children = [];
     this.dataset = {};
     this.style = { setProperty() {} };
-    this.classList = { add() {}, toggle() {} };
+    this.classList = { add: (...names) => { this.className += ` ${names.join(" ")}`; }, toggle() {} };
+    this.attributes = {};
     this.textContent = "";
   }
   appendChild(child) { this.children.push(child); return child; }
   append(...children) { this.children.push(...children); }
   replaceChildren() { this.children = []; this.textContent = ""; }
-  setAttribute() {}
+  setAttribute(name, value) { this.attributes[name] = value; }
   closest() { return null; }
   get childElementCount() { return this.children.length; }
 }
@@ -71,6 +72,26 @@ test("calendar shows only today's time in both views and keeps dates when no tim
     renderCalendarWidget(withoutTime, {items, calendarView, showTime: false, timezone: "Pacific/Kiritimati"});
     assert.equal(withoutTime.children.at(-1).children[0].children[0].textContent, todayDate);
   }
+});
+
+test("Radarr release labels reserve the downloaded indicator position", () => {
+  const { calendarEventRow } = renderers();
+  for (const releaseType of ["Digital", "Physical", "Cinema"]) {
+    const downloaded = calendarEventRow({source: "radarr", releaseType, downloaded: true, value: "Movie"}, "Dec 5");
+    const missing = calendarEventRow({source: "radarr", releaseType, downloaded: false, value: "Movie"}, "Dec 5");
+    for (const row of [downloaded, missing]) {
+      assert.equal(row.children[0].className.split(" ")[0], "calendar-event-downloaded");
+      assert.equal(row.children[3].className, "calendar-event-release-type");
+      assert.equal(row.children[3].textContent, releaseType);
+    }
+    assert.equal(downloaded.children[0].attributes["aria-label"], "Downloaded");
+    assert.match(missing.children[0].className, /calendar-event-downloaded-placeholder/);
+    assert.equal(missing.children[0].attributes["aria-hidden"], "true");
+  }
+  const sonarr = calendarEventRow({source: "sonarr", value: "Episode"}, "Dec 5");
+  assert.equal(sonarr.children.length, 2);
+  const noReleaseType = calendarEventRow({source: "radarr", value: "Movie"}, "Dec 5");
+  assert.equal(noReleaseType.children.length, 2);
 });
 
 test("Tracearr shows no empty-state text while preserving errors and summaries", () => {
