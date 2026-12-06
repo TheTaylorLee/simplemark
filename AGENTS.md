@@ -55,6 +55,12 @@ Keep the frontend dependency-free and the runtime lightweight.
   Firefox. Flatten a top-level Favorites Bar case-insensitively on import and
   recreate it on export; keep Other Favorites separate and preserve nested
   folder hierarchy.
+- Browser extension sync supports merging or replacement. Replacement
+  atomically replaces bookmark records, preserves order and duplicate names,
+  and reports the number of skipped unsupported bookmark URLs.
+- The confirmed **Delete all bookmarks** action in **Settings → General**
+  removes bookmark and folder records plus cached favicons, but leaves settings
+  and other application data intact.
 - The default bookmark icon and browser-tab icon can be reset to the project
   SVG. Respect the separate General, Appearance, and Search settings tabs.
 - Widgets are stored in the `widget_configs` setting and managed through

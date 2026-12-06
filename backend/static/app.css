@@ -444,6 +444,17 @@ dialog input[type="range"] { padding: 0; }
 .settings-panel { display: grid; gap: 12px; }
 .settings-panel[hidden] { display: none; }
 .settings-help { margin: 0; color: rgba(255,255,255,.75); }
+.danger-button {
+  justify-self: start;
+  min-height: 36px;
+  padding: 6px 12px;
+  border: 1px solid rgba(248,113,113,.65);
+  border-radius: 7px;
+  color: #fee2e2;
+  background: rgba(127,29,29,.45);
+  cursor: pointer;
+}
+.danger-button:hover { background: rgba(153,27,27,.65); }
 .login-page { overflow: auto; min-height: 100%; }
 .login-wallpaper { position: fixed; z-index: -1; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
 .login-container { position: relative; z-index: 1; display: grid; min-height: 100vh; place-items: center; padding: 24px; }

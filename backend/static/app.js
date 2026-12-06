@@ -1329,7 +1329,8 @@ const folderIconChoices = [
   ["folder", "Folder"], ["folder-open", "Folder open"], ["star", "Star"],
   ["bookmark", "Bookmark"], ["home", "Home"], ["office", "Office building"],
   ["briefcase", "Work"], ["globe", "Web"], ["computer", "Computer"],
-  ["code", "Code"], ["server", "Server"], ["cloud", "Cloud"],
+  ["code", "Code"], ["server", "Server"],
+  ["network-switch", "Network switch"], ["cloud", "Cloud"],
   ["lock", "Security"], ["heart", "Health"], ["shopping", "Shopping"],
   ["book", "Books"], ["music", "Music"], ["gamepad", "Games"],
   ["tools", "Tools"], ["calendar", "Calendar"],
@@ -1556,6 +1557,20 @@ $("#clear-search").onclick = () => { $("#search").value = ""; $("#search").focus
 window.addEventListener("DOMContentLoaded", () => $("#search").focus());
 
 $("#open-import-export-settings").onclick = () => $("#import-dialog").showModal();
+$("#delete-all-bookmarks").onclick = async () => {
+  if (!confirm("Permanently delete every bookmark and folder from Simplemark? This cannot be undone. Your settings, widgets, backgrounds, and other application data will remain.")) return;
+  const button = $("#delete-all-bookmarks");
+  button.disabled = true;
+  try {
+    const result = await api("/api/nodes", { method: "DELETE" });
+    await load();
+    alert(`Deleted ${result.count} bookmarks and folders.`);
+  } catch (error) {
+    alert(`Could not delete bookmarks: ${error.message}`);
+  } finally {
+    button.disabled = false;
+  }
+};
 $("#import-button").onclick = async () => {
   const file = $("#import-file").files[0];
   if (!file) return;
@@ -1565,7 +1580,7 @@ $("#import-button").onclick = async () => {
     const result = await api("/api/import", { method:"POST", body:form });
     $("#import-dialog").close();
     await load();
-    alert(`Imported ${result.count} bookmarks and folders.`);
+    alert(`Imported ${result.count} bookmarks and folders. Skipped ${result.skipped} unsupported bookmarks.`);
   } catch (error) {
     alert(error.message);
   }

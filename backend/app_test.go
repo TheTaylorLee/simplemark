@@ -307,6 +307,215 @@ func TestExportFlattensExistingFavoritesBarFolder(t *testing.T) {
 	}
 }
 
+func TestImportMergesAndAppliesImportedOrdering(t *testing.T) {
+	workID := int64(1)
+	state := defaultState()
+	state.Nodes = map[int64]Node{
+		1: {ID: 1, Kind: "folder", Name: "Work", SortOrder: 0},
+		2: {ID: 2, ParentID: &workID, Kind: "bookmark", Name: "First", URL: "https://example.com/first", SortOrder: 0},
+		3: {ID: 3, ParentID: &workID, Kind: "bookmark", Name: "Second", URL: "https://example.com/second", SortOrder: 1},
+		4: {ID: 4, ParentID: &workID, Kind: "bookmark", Name: "Untouched child", URL: "https://example.com/untouched-child", SortOrder: 2},
+		5: {ID: 5, Kind: "bookmark", Name: "Untouched root", URL: "https://example.com/untouched-root", SortOrder: 1},
+	}
+	state.NextID = 6
+	input := `<DL><p><DT><H3>Favorites Bar</H3><DL><p><DT><H3>Work</H3><DL><p><DT><A HREF="https://example.com/second">Second</A><DT><A HREF="https://example.com/new">New</A><DT><A HREF="https://example.com/first">First</A></DL><DT><A HREF="https://example.com/root">Root item</A></DL></DL>`
+	document, err := nethtml.Parse(strings.NewReader(input))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := importBookmarkTree(&state, findTag(document, "dl")); err != nil {
+		t.Fatal(err)
+	}
+
+	var rootNames, childNames []string
+	for _, node := range sortedNodes(state) {
+		if node.ParentID == nil {
+			rootNames = append(rootNames, node.Name)
+		} else if *node.ParentID == workID {
+			childNames = append(childNames, node.Name)
+		}
+	}
+	if !reflect.DeepEqual(rootNames, []string{"Work", "Root item", "Untouched root"}) {
+		t.Fatalf("unexpected merged root ordering: %v", rootNames)
+	}
+	if !reflect.DeepEqual(childNames, []string{"Second", "New", "First", "Untouched child"}) {
+		t.Fatalf("unexpected merged folder ordering: %v", childNames)
+	}
+}
+
+func TestDeleteAllNodesPreservesSettingsAndRemovesFavicons(t *testing.T) {
+	oldStore, oldDataDir := appStore, dataDir
+	dataDir = t.TempDir()
+	store, err := openStore(dataDir)
+	if err != nil {
+		dataDir = oldDataDir
+		t.Fatal(err)
+	}
+	appStore = store
+	t.Cleanup(func() {
+		_ = store.db.Close()
+		appStore, dataDir = oldStore, oldDataDir
+	})
+
+	favicon := filepath.Join(dataDir, "favicons", "bookmark.ico")
+	if err := os.MkdirAll(filepath.Dir(favicon), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(favicon, []byte("icon"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(state *AppState) error {
+		parentID := int64(1)
+		state.Nodes = map[int64]Node{
+			1: {ID: 1, Kind: "folder", Name: "Work"},
+			2: {ID: 2, ParentID: &parentID, Kind: "bookmark", Name: "Example", URL: "https://example.com", Favicon: "/favicons/bookmark.ico"},
+		}
+		state.NextID = 3
+		state.Settings["background_color"] = "#123456"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	response := httptest.NewRecorder()
+	nodesHandler(response, httptest.NewRequest(http.MethodDelete, "/api/nodes", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"count":2`) {
+		t.Fatalf("delete all returned %d: %s", response.Code, response.Body.String())
+	}
+	state := store.Snapshot()
+	if len(state.Nodes) != 0 || state.NextID != 3 || state.Settings["background_color"] != "#123456" {
+		t.Fatalf("delete all changed unrelated state: %+v", state)
+	}
+	if _, err := os.Stat(favicon); !os.IsNotExist(err) {
+		t.Fatalf("bookmark favicon was not removed: %v", err)
+	}
+}
+
+func TestReplaceImportIsAtomicAndPreservesDuplicates(t *testing.T) {
+	oldStore, oldDataDir := appStore, dataDir
+	dataDir = t.TempDir()
+	store, err := openStore(dataDir)
+	if err != nil {
+		dataDir = oldDataDir
+		t.Fatal(err)
+	}
+	appStore = store
+	t.Cleanup(func() {
+		_ = store.db.Close()
+		appStore, dataDir = oldStore, oldDataDir
+	})
+	favicon := filepath.Join(dataDir, "favicons", "old.ico")
+	if err := os.MkdirAll(filepath.Dir(favicon), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(favicon, []byte("icon"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Update(func(state *AppState) error {
+		state.Nodes[1] = Node{ID: 1, Kind: "bookmark", Name: "Old", URL: "https://example.com", Favicon: "/favicons/old.ico"}
+		state.NextID = 2
+		state.Settings["background_color"] = "#123456"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	request := func(source string) *httptest.ResponseRecorder {
+		t.Helper()
+		var body bytes.Buffer
+		form := multipart.NewWriter(&body)
+		file, err := form.CreateFormFile("file", "bookmarks.html")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(file, source); err != nil {
+			t.Fatal(err)
+		}
+		if err := form.Close(); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/import/replace", &body)
+		req.Header.Set("Content-Type", form.FormDataContentType())
+		response := httptest.NewRecorder()
+		importHandler(response, req)
+		return response
+	}
+
+	for _, invalid := range []string{
+		`<html>No bookmarks</html>`,
+		`<DL><DT><H3>Favorites Bar</H3><DL><DT><H3>New</H3><DL></DL><DT><H3></H3><DL></DL></DL></DL>`,
+	} {
+		before := store.Snapshot()
+		response := request(invalid)
+		if response.Code != http.StatusBadRequest || !reflect.DeepEqual(before, store.Snapshot()) {
+			t.Fatalf("invalid replacement changed state or returned %d: %s", response.Code, response.Body.String())
+		}
+		if _, err := os.Stat(favicon); err != nil {
+			t.Fatalf("invalid replacement removed old favicon: %v", err)
+		}
+	}
+	before := store.Snapshot()
+	response := request(strings.Repeat("x", 25*1024*1024+1))
+	if response.Code != http.StatusRequestEntityTooLarge || !reflect.DeepEqual(before, store.Snapshot()) {
+		t.Fatalf("oversized replacement changed state or returned %d: %s", response.Code, response.Body.String())
+	}
+
+	response = request(`<DL><DT><H3>Favorites Bar</H3><DL><DT><H3>Same</H3><DL><DT><H3>Nested</H3><DL></DL><DT><A HREF="javascript:alert(1)">Bookmarklet</A></DL><DT><A HREF="file:///example">File</A><DT><H3>Same</H3><DL></DL></DL></DL>`)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"count":3`) || !strings.Contains(response.Body.String(), `"skipped":2`) {
+		t.Fatalf("replacement returned %d: %s", response.Code, response.Body.String())
+	}
+	state := store.Snapshot()
+	nodes := sortedNodes(state)
+	if len(nodes) != 3 || nodes[0].Name != "Same" || nodes[1].Name != "Same" ||
+		nodes[0].ID == nodes[1].ID || nodes[2].Name != "Nested" ||
+		nodes[2].ParentID == nil || *nodes[2].ParentID != nodes[0].ID ||
+		state.Settings["background_color"] != "#123456" {
+		t.Fatalf("replacement did not preserve hierarchy, duplicates, or settings: %+v", state)
+	}
+	if _, err := os.Stat(favicon); !os.IsNotExist(err) {
+		t.Fatalf("old favicon was not removed: %v", err)
+	}
+	response = request(`<DL><DT><H3>Favorites Bar</H3><DL></DL></DL>`)
+	if response.Code != http.StatusOK || len(store.Snapshot().Nodes) != 0 {
+		t.Fatalf("empty replacement failed: %d %s", response.Code, response.Body.String())
+	}
+}
+
+func TestReplaceImportKeepsDuplicateBookmarksInOrder(t *testing.T) {
+	document, err := nethtml.Parse(strings.NewReader(`<DL><DT><H3>Favorites Bar</H3><DL><DT><A HREF="https://example.com/first">Same</A><DT><A HREF="https://example.com/second">Same</A></DL></DL>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := defaultState()
+	count, _, _, _, err := importBookmarkTreeMode(&state, findTag(document, "dl"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes := sortedNodes(state)
+	if count != 2 || len(nodes) != 2 || nodes[0].URL != "https://example.com/first" || nodes[1].URL != "https://example.com/second" {
+		t.Fatalf("replacement lost duplicate bookmarks or order: %+v", nodes)
+	}
+}
+
+func TestImportModesCountUnsupportedBookmarks(t *testing.T) {
+	const source = `<DL><DT><H3>Favorites Bar</H3><DL><DT><A HREF="https://example.com/first">First</A><DT><A HREF="javascript:alert(1)">Bookmarklet</A><DT><A HREF="JaVaScRiPt:123">Short bookmarklet</A><DT><H3>Nested</H3><DL><DT><A HREF="file:///example">File</A></DL><DT><A HREF="https://example.com/second">Second</A></DL></DL>`
+	for _, replace := range []bool{false, true} {
+		document, err := nethtml.Parse(strings.NewReader(source))
+		if err != nil {
+			t.Fatal(err)
+		}
+		state := defaultState()
+		count, skipped, _, _, err := importBookmarkTreeMode(&state, findTag(document, "dl"), replace)
+		if err != nil || count != 3 || skipped != 3 {
+			t.Fatalf("replace=%t: count=%d skipped=%d err=%v", replace, count, skipped, err)
+		}
+		nodes := sortedNodes(state)
+		if len(nodes) != 3 || nodes[0].Name != "First" || nodes[1].Name != "Nested" || nodes[2].Name != "Second" {
+			t.Fatalf("replace=%t: valid nodes lost order: %+v", replace, nodes)
+		}
+	}
+}
+
 func TestFavoritesBarImportExportHandlers(t *testing.T) {
 	oldStore := appStore
 	store, err := openStore(t.TempDir())

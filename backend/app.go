@@ -351,6 +351,7 @@ func main() {
 	mux.HandleFunc("/api/backgrounds/", backgroundHandler)
 	mux.HandleFunc("/api/icons", iconUploadHandler)
 	mux.HandleFunc("/api/import", importHandler)
+	mux.HandleFunc("/api/import/replace", importHandler)
 	mux.HandleFunc("/api/export", exportHandler)
 	mux.HandleFunc("/api/backup", backupHandler)
 	mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.Dir("/app/static"))))
@@ -673,6 +674,24 @@ func validateParent(state *AppState, parentID *int64) error {
 func nodesHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		jsonOut(w, http.StatusOK, sortedNodes(appStore.Snapshot()))
+		return
+	}
+	if r.Method == http.MethodDelete {
+		var removed []Node
+		err := appStore.Update(func(state *AppState) error {
+			removed = make([]Node, 0, len(state.Nodes))
+			for _, node := range state.Nodes {
+				removed = append(removed, node)
+			}
+			state.Nodes = make(map[int64]Node)
+			return nil
+		})
+		if err != nil {
+			jsonOut(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		removeFavicons(removed)
+		jsonOut(w, http.StatusOK, map[string]int{"count": len(removed)})
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -1626,13 +1645,28 @@ func directChild(node *nethtml.Node, tag string) *nethtml.Node {
 }
 
 func importHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		jsonOut(w, http.StatusMethodNotAllowed, map[string]string{"error": "Method not allowed"})
+		return
+	}
+	replace := r.URL.Path == "/api/import/replace"
 	file, _, err := r.FormFile("file")
 	if err != nil {
 		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "No file"})
 		return
 	}
 	defer file.Close()
-	document, err := nethtml.Parse(io.LimitReader(file, 25*1024*1024))
+	const maxImportBytes = 25 * 1024 * 1024
+	data, err := io.ReadAll(io.LimitReader(file, maxImportBytes+1))
+	if err != nil {
+		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Could not read bookmark file"})
+		return
+	}
+	if len(data) > maxImportBytes {
+		jsonOut(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "Bookmark file exceeds 25 MiB"})
+		return
+	}
+	document, err := nethtml.Parse(strings.NewReader(string(data)))
 	if err != nil {
 		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Invalid HTML"})
 		return
@@ -1643,16 +1677,28 @@ func importHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	count := 0
+	count, skipped := 0, 0
 	var importedIDs []int64
 	var removed []Node
+	var importErr error
 	err = appStore.Update(func(state *AppState) error {
-		var err error
-		count, importedIDs, removed, err = importBookmarkTree(state, rootDL)
-		return err
+		var oldNodes []Node
+		if replace {
+			for _, node := range state.Nodes {
+				oldNodes = append(oldNodes, node)
+			}
+			state.Nodes = make(map[int64]Node)
+		}
+		count, skipped, importedIDs, removed, importErr = importBookmarkTreeMode(state, rootDL, replace)
+		removed = append(removed, oldNodes...)
+		return importErr
 	})
 	if err != nil {
-		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		status := http.StatusInternalServerError
+		if importErr != nil {
+			status = http.StatusBadRequest
+		}
+		jsonOut(w, status, map[string]string{"error": err.Error()})
 		return
 	}
 	removeFavicons(removed)
@@ -1669,15 +1715,20 @@ func importHandler(w http.ResponseWriter, r *http.Request) {
 			}(id, node.URL)
 		}
 	}
-	jsonOut(w, http.StatusOK, map[string]int{"count": count})
+	jsonOut(w, http.StatusOK, map[string]int{"count": count, "skipped": skipped})
 }
 
 func importBookmarkTree(state *AppState, rootDL *nethtml.Node) (int, []int64, []Node, error) {
-	count := 0
+	count, _, importedIDs, removed, err := importBookmarkTreeMode(state, rootDL, false)
+	return count, importedIDs, removed, err
+}
+
+func importBookmarkTreeMode(state *AppState, rootDL *nethtml.Node, replace bool) (int, int, []int64, []Node, error) {
+	count, skipped := 0, 0
 	var importedIDs []int64
 	var removed []Node
-	var processDL func(*nethtml.Node, *int64, bool) error
-	processDL = func(dl *nethtml.Node, parent *int64, topLevel bool) error {
+	var processDL func(*nethtml.Node, *int64, bool, *[]int64) error
+	processDL = func(dl *nethtml.Node, parent *int64, topLevel bool, orderedIDs *[]int64) error {
 		var pendingFolder *int64
 		for element := dl.FirstChild; element != nil; element = element.NextSibling {
 			if element.Type != nethtml.ElementNode {
@@ -1688,16 +1739,24 @@ func importBookmarkTree(state *AppState, rootDL *nethtml.Node) (int, []int64, []
 					name := strings.TrimSpace(textContent(heading))
 					pendingFolder = parent
 					if !topLevel || !strings.EqualFold(name, "Favorites Bar") {
-						folder, err := upsertImportedNode(state, parent, "folder", name, "", &removed)
+						folder, err := upsertImportedNode(state, parent, "folder", name, "", &removed, replace)
 						if err != nil {
 							return err
 						}
 						pendingFolder = &folder.ID
+						*orderedIDs = append(*orderedIDs, folder.ID)
 						count++
 					}
 					if nested := directChild(element, "dl"); nested != nil {
-						if err := processDL(nested, pendingFolder, false); err != nil {
-							return err
+						if topLevel && strings.EqualFold(name, "Favorites Bar") {
+							if err := processDL(nested, pendingFolder, false, orderedIDs); err != nil {
+								return err
+							}
+						} else {
+							nestedOrder := []int64{}
+							if err := processDL(nested, pendingFolder, false, &nestedOrder); err != nil {
+								return err
+							}
 						}
 						pendingFolder = nil
 					}
@@ -1705,67 +1764,103 @@ func importBookmarkTree(state *AppState, rootDL *nethtml.Node) (int, []int64, []
 				}
 				if anchor := directChild(element, "a"); anchor != nil {
 					name := textContent(anchor)
-					rawURL := normalizeURL(attribute(anchor, "href"))
+					rawURL := attribute(anchor, "href")
+					if !replace && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(rawURL)), "javascript:") {
+						rawURL = normalizeURL(rawURL)
+					}
 					if !validBookmarkURL(rawURL) {
+						skipped++
 						continue
 					}
-					bookmark, err := upsertImportedNode(state, parent, "bookmark", name, rawURL, &removed)
+					bookmark, err := upsertImportedNode(state, parent, "bookmark", name, rawURL, &removed, replace)
 					if err != nil {
 						return err
 					}
+					*orderedIDs = append(*orderedIDs, bookmark.ID)
 					importedIDs = append(importedIDs, bookmark.ID)
 					count++
 				}
 				continue
 			}
 			if strings.EqualFold(element.Data, "dl") {
-				if err := processDL(element, pendingFolder, false); err != nil {
+				nestedOrder := []int64{}
+				if err := processDL(element, pendingFolder, false, &nestedOrder); err != nil {
 					return err
 				}
 				pendingFolder = nil
 			}
 		}
+		reorderImportedNodes(state, parent, *orderedIDs)
 		return nil
 	}
-	err := processDL(rootDL, nil, true)
-	return count, importedIDs, removed, err
+	rootOrder := []int64{}
+	err := processDL(rootDL, nil, true, &rootOrder)
+	return count, skipped, importedIDs, removed, err
 }
 
-func upsertImportedNode(state *AppState, parentID *int64, kind, name, rawURL string, removed *[]Node) (Node, error) {
+func reorderImportedNodes(state *AppState, parentID *int64, importedIDs []int64) {
+	if len(importedIDs) == 0 {
+		return
+	}
+	orderedIDs := make([]int64, 0, len(state.Nodes))
+	included := make(map[int64]bool, len(state.Nodes))
+	for _, id := range importedIDs {
+		node, exists := state.Nodes[id]
+		if exists && sameParent(node.ParentID, parentID) && !included[id] {
+			orderedIDs = append(orderedIDs, id)
+			included[id] = true
+		}
+	}
+	for _, node := range sortedNodes(*state) {
+		if sameParent(node.ParentID, parentID) && !included[node.ID] {
+			orderedIDs = append(orderedIDs, node.ID)
+			included[node.ID] = true
+		}
+	}
+	for order, id := range orderedIDs {
+		node := state.Nodes[id]
+		node.SortOrder = order
+		state.Nodes[id] = node
+	}
+}
+
+func upsertImportedNode(state *AppState, parentID *int64, kind, name, rawURL string, removed *[]Node, createOnly bool) (Node, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return Node{}, errors.New("bookmark item has an empty name")
 	}
-	for id, existing := range state.Nodes {
-		if existing.Name != name || !sameParent(existing.ParentID, parentID) {
-			continue
-		}
-		if existing.Kind != kind {
-			if existing.Kind == "folder" {
-				collectSubtree(state, id, removed)
-			} else if existing.Favicon != "" {
-				*removed = append(*removed, existing)
+	if !createOnly {
+		for id, existing := range state.Nodes {
+			if existing.Name != name || !sameParent(existing.ParentID, parentID) {
+				continue
 			}
-			existing.Kind = kind
-			existing.URL = ""
-			existing.Icon = ""
-			existing.Favicon = ""
-			if kind == "folder" {
-				existing.Icon = "/static/icons/folder.svg"
-			}
-			if kind == "bookmark" {
+			if existing.Kind != kind {
+				if existing.Kind == "folder" {
+					collectSubtree(state, id, removed)
+				} else if existing.Favicon != "" {
+					*removed = append(*removed, existing)
+				}
+				existing.Kind = kind
+				existing.URL = ""
+				existing.Icon = ""
+				existing.Favicon = ""
+				if kind == "folder" {
+					existing.Icon = "/static/icons/folder.svg"
+				}
+				if kind == "bookmark" {
+					existing.URL = rawURL
+				}
+				state.Nodes[id] = existing
+			} else if kind == "bookmark" && existing.URL != rawURL {
+				if existing.Favicon != "" {
+					*removed = append(*removed, existing)
+				}
 				existing.URL = rawURL
+				existing.Favicon = ""
+				state.Nodes[id] = existing
 			}
-			state.Nodes[id] = existing
-		} else if kind == "bookmark" && existing.URL != rawURL {
-			if existing.Favicon != "" {
-				*removed = append(*removed, existing)
-			}
-			existing.URL = rawURL
-			existing.Favicon = ""
-			state.Nodes[id] = existing
+			return state.Nodes[id], nil
 		}
-		return state.Nodes[id], nil
 	}
 	node := Node{
 		ID: state.NextID, ParentID: parentID, Kind: kind, Name: name,
