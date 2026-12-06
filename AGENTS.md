@@ -42,6 +42,8 @@ Keep the frontend dependency-free and the runtime lightweight.
 
 - Bookmarks and folders remain hierarchical in storage and export. A single
   top-level folder is shown and starts expanded.
+- The folder editor offers a visual icon grid; preserve saved icon URLs,
+  including icons outside the built-in choices, when editing or moving folders.
 - Bookmark links open in a new tab. Search-site URLs use `%s` as the query
   placeholder; enabled sites are URL-sorted and exactly one enabled site is
   selected as default when any are enabled. Google is the initial default.
@@ -50,7 +52,9 @@ Keep the frontend dependency-free and the runtime lightweight.
 - Drag-and-drop supports ordering and moving nodes. Show users whether a drop
   will place an item before, after, or inside a folder.
 - Import/export uses Netscape bookmark HTML compatible with Chromium and
-  Firefox; preserve the stored folder hierarchy in exports.
+  Firefox. Flatten a top-level Favorites Bar case-insensitively on import and
+  recreate it on export; keep Other Favorites separate and preserve nested
+  folder hierarchy.
 - The default bookmark icon and browser-tab icon can be reset to the project
   SVG. Respect the separate General, Appearance, and Search settings tabs.
 - Widgets are stored in the `widget_configs` setting and managed through
@@ -61,8 +65,9 @@ Keep the frontend dependency-free and the runtime lightweight.
 - Optional application authentication is disabled by default. Hash login
   passwords with bcrypt, protect application and API routes, and preserve the
   `SIGUSR1` recovery action that disables authentication and clears credentials.
-- The Widgets settings tab controls zero to four optional widget pages, labeled
-  0 through 3, and themed service icons. Widget storage and API page IDs remain
+- The General settings tab controls zero to four optional widget pages, labeled
+  0 through 3. The Widgets settings tab controls widget appearance and themed
+  service icons. Widget storage and API page IDs remain
   0 for Home and 1 through 4 for the numbered pages, preserving existing
   layouts. Keep widget page selection, draggable order, and
   resizable dimensions (one to four columns by one to three rows) synchronized
@@ -74,6 +79,9 @@ Keep the frontend dependency-free and the runtime lightweight.
   1x1, with sizes up to 8x6. Their required href supplies the cached favicon
   unless a custom icon is set; a shortcut can optionally display its name beside
   the icon and can be cloned from its context menu.
+- Widget sections are non-nested containers stored with widget configurations.
+  Keep their contents, placement, and collapse state persistent; moving a
+  section moves its contents, while deletion can retain or remove those items.
 - The Calendar widget must not render an icon or header text; do not re-add
   the widget header (icon and title) to Calendar cards.
 - Calendar events come from Sonarr and Radarr widgets or URLs/API keys configured

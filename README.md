@@ -11,11 +11,14 @@ Simplemark organizes bookmarks and folders in a searchable tree served in a simp
 ## Features
 
 - Searchable bookmarks and nested folders with drag-and-drop, local favicons,
-  and Chromium/Firefox-compatible import and export.
+  a visual folder-icon picker, and Chromium/Firefox-compatible import and export.
 - Responsive, customizable service widgets with drag-and-drop layouts,
   resizable cards, themed styling, and up to four additional pages numbered 0–3.
 - Shortcuts in widget areas, with site favicons or custom icons, optional
   inline labels, cloning, and resizable, sortable placement alongside widgets.
+- Collapsible widget sections, added with the plus button, group widgets and
+  shortcuts. Drag items into a section or above and below its header; deleting
+  a section can keep its items or delete them too.
 - A broad range of service integrations, including Sonarr/Radarr calendar,
   media and home automation services, and custom API/RSS widgets. Health and
   performance monitoring is intentionally excluded.
@@ -105,4 +108,6 @@ error identifies the directory containing the original files. If the process
 stops during a restore, startup halts and reports the staging directory; inspect
 its `old/` files and recover the data before removing that directory and
 restarting. Bookmark-only HTML import/export remains available separately in
-**Settings → General**.
+**Settings → General**. A top-level Edge **Favorites Bar** is imported into
+the application root (case-insensitively); exports recreate that folder and
+keep a top-level **Other Favorites** folder separate.

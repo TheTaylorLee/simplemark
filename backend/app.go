@@ -1647,54 +1647,9 @@ func importHandler(w http.ResponseWriter, r *http.Request) {
 	var importedIDs []int64
 	var removed []Node
 	err = appStore.Update(func(state *AppState) error {
-		var processDL func(*nethtml.Node, *int64) error
-		processDL = func(dl *nethtml.Node, parent *int64) error {
-			var pendingFolder *int64
-			for element := dl.FirstChild; element != nil; element = element.NextSibling {
-				if element.Type != nethtml.ElementNode {
-					continue
-				}
-				if strings.EqualFold(element.Data, "dt") {
-					if heading := directChild(element, "h3"); heading != nil {
-						folder, err := upsertImportedNode(state, parent, "folder", textContent(heading), "", &removed)
-						if err != nil {
-							return err
-						}
-						pendingFolder = &folder.ID
-						count++
-						if nested := directChild(element, "dl"); nested != nil {
-							if err := processDL(nested, pendingFolder); err != nil {
-								return err
-							}
-							pendingFolder = nil
-						}
-						continue
-					}
-					if anchor := directChild(element, "a"); anchor != nil {
-						name := textContent(anchor)
-						rawURL := normalizeURL(attribute(anchor, "href"))
-						if !validBookmarkURL(rawURL) {
-							continue
-						}
-						bookmark, err := upsertImportedNode(state, parent, "bookmark", name, rawURL, &removed)
-						if err != nil {
-							return err
-						}
-						importedIDs = append(importedIDs, bookmark.ID)
-						count++
-					}
-					continue
-				}
-				if strings.EqualFold(element.Data, "dl") {
-					if err := processDL(element, pendingFolder); err != nil {
-						return err
-					}
-					pendingFolder = nil
-				}
-			}
-			return nil
-		}
-		return processDL(rootDL, nil)
+		var err error
+		count, importedIDs, removed, err = importBookmarkTree(state, rootDL)
+		return err
 	})
 	if err != nil {
 		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -1715,6 +1670,65 @@ func importHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	jsonOut(w, http.StatusOK, map[string]int{"count": count})
+}
+
+func importBookmarkTree(state *AppState, rootDL *nethtml.Node) (int, []int64, []Node, error) {
+	count := 0
+	var importedIDs []int64
+	var removed []Node
+	var processDL func(*nethtml.Node, *int64, bool) error
+	processDL = func(dl *nethtml.Node, parent *int64, topLevel bool) error {
+		var pendingFolder *int64
+		for element := dl.FirstChild; element != nil; element = element.NextSibling {
+			if element.Type != nethtml.ElementNode {
+				continue
+			}
+			if strings.EqualFold(element.Data, "dt") {
+				if heading := directChild(element, "h3"); heading != nil {
+					name := strings.TrimSpace(textContent(heading))
+					pendingFolder = parent
+					if !topLevel || !strings.EqualFold(name, "Favorites Bar") {
+						folder, err := upsertImportedNode(state, parent, "folder", name, "", &removed)
+						if err != nil {
+							return err
+						}
+						pendingFolder = &folder.ID
+						count++
+					}
+					if nested := directChild(element, "dl"); nested != nil {
+						if err := processDL(nested, pendingFolder, false); err != nil {
+							return err
+						}
+						pendingFolder = nil
+					}
+					continue
+				}
+				if anchor := directChild(element, "a"); anchor != nil {
+					name := textContent(anchor)
+					rawURL := normalizeURL(attribute(anchor, "href"))
+					if !validBookmarkURL(rawURL) {
+						continue
+					}
+					bookmark, err := upsertImportedNode(state, parent, "bookmark", name, rawURL, &removed)
+					if err != nil {
+						return err
+					}
+					importedIDs = append(importedIDs, bookmark.ID)
+					count++
+				}
+				continue
+			}
+			if strings.EqualFold(element.Data, "dl") {
+				if err := processDL(element, pendingFolder, false); err != nil {
+					return err
+				}
+				pendingFolder = nil
+			}
+		}
+		return nil
+	}
+	err := processDL(rootDL, nil, true)
+	return count, importedIDs, removed, err
 }
 
 func upsertImportedNode(state *AppState, parentID *int64, kind, name, rawURL string, removed *[]Node) (Node, error) {
@@ -1767,34 +1781,59 @@ func upsertImportedNode(state *AppState, parentID *int64, kind, name, rawURL str
 
 func exportNodes(state AppState, parent *int64, depth int) []string {
 	lines := []string{}
-	indent := strings.Repeat("    ", depth)
 	for _, node := range sortedNodes(state) {
 		if !sameParent(node.ParentID, parent) {
 			continue
 		}
-		if node.Kind == "folder" {
-			lines = append(lines, fmt.Sprintf("%s<DT><H3>%s</H3>", indent, html.EscapeString(node.Name)))
-			lines = append(lines, indent+"<DL><p>")
-			lines = append(lines, exportNodes(state, &node.ID, depth+1)...)
-			lines = append(lines, indent+"</DL><p>")
-		} else {
-			lines = append(lines, fmt.Sprintf("%s<DT><A HREF=\"%s\">%s</A>", indent, html.EscapeString(node.URL), html.EscapeString(node.Name)))
-		}
+		lines = append(lines, exportNode(state, node, depth)...)
 	}
 	return lines
 }
 
-func exportHandler(w http.ResponseWriter, r *http.Request) {
+func exportNode(state AppState, node Node, depth int) []string {
+	indent := strings.Repeat("    ", depth)
+	if node.Kind == "folder" {
+		lines := []string{fmt.Sprintf("%s<DT><H3>%s</H3>", indent, html.EscapeString(node.Name)), indent + "<DL><p>"}
+		lines = append(lines, exportNodes(state, &node.ID, depth+1)...)
+		return append(lines, indent+"</DL><p>")
+	}
+	return []string{fmt.Sprintf("%s<DT><A HREF=\"%s\">%s</A>", indent, html.EscapeString(node.URL), html.EscapeString(node.Name))}
+}
+
+func exportBookmarkHTML(state AppState) string {
 	lines := []string{
 		"<!DOCTYPE NETSCAPE-Bookmark-file-1>",
 		`<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">`,
 		"<TITLE>Bookmarks</TITLE>",
 		"<H1>Bookmarks</H1>",
 		"<DL><p>",
+		"    <DT><H3>Favorites Bar</H3>",
+		"    <DL><p>",
 	}
-	lines = append(lines, exportNodes(appStore.Snapshot(), nil, 1)...)
+	var otherFavorites []Node
+	for _, node := range sortedNodes(state) {
+		if node.ParentID != nil {
+			continue
+		}
+		if node.Kind == "folder" && strings.EqualFold(node.Name, "Other Favorites") {
+			otherFavorites = append(otherFavorites, node)
+		} else if node.Kind == "folder" && strings.EqualFold(node.Name, "Favorites Bar") {
+			lines = append(lines, exportNodes(state, &node.ID, 2)...)
+		} else {
+			lines = append(lines, exportNode(state, node, 2)...)
+		}
+	}
+	lines = append(lines, "    </DL><p>")
+	for _, node := range otherFavorites {
+		lines = append(lines, exportNode(state, node, 1)...)
+	}
 	lines = append(lines, "</DL><p>")
+	return strings.Join(lines, "\n")
+}
+
+func exportHandler(w http.ResponseWriter, r *http.Request) {
+	output := exportBookmarkHTML(appStore.Snapshot())
 	w.Header().Set("Content-Type", "text/html; charset=UTF-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="simplemark-bookmarks.html"`)
-	_, _ = io.WriteString(w, strings.Join(lines, "\n"))
+	_, _ = io.WriteString(w, output)
 }
