@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BadgerDB Viewer - Simplemark</title>
+  <link rel="stylesheet" href="/static/db.css">
+</head>
+<body>
+  <main class="db-shell">
+    <header class="db-header">
+      <div>
+        <p class="eyebrow">Simplemark</p>
+        <h1>BadgerDB viewer</h1>
+      </div>
+      <a class="button secondary" href="/">Back to bookmarks</a>
+    </header>
+    <section class="toolbar" aria-label="Database controls">
+      <label for="key-prefix">Key prefix</label>
+      <input id="key-prefix" type="search" placeholder="Try node:, setting:, or meta:" autocomplete="off">
+      <button id="search-keys" class="button secondary" type="button">Filter</button>
+      <button id="new-entry" class="button primary" type="button">New entry</button>
+    </section>
+    <p id="db-status" role="status" aria-live="polite"></p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Key</th><th>Value</th><th>Actions</th></tr></thead>
+        <tbody id="entry-list"></tbody>
+      </table>
+    </div>
+    <nav class="pagination" aria-label="Database pages">
+      <button id="previous-page" class="button secondary" type="button" disabled>Previous</button>
+      <span id="page-indicator"></span>
+      <button id="next-page" class="button secondary" type="button" disabled>Next</button>
+    </nav>
+  </main>
+
+  <dialog id="entry-dialog">
+    <form id="entry-form">
+      <h2 id="entry-dialog-title">New entry</h2>
+      <label>Key<input id="entry-key" required maxlength="1024" autocomplete="off"></label>
+      <input id="original-key" type="hidden">
+      <label>Value format
+        <select id="value-format">
+          <option value="text">UTF-8 text</option>
+          <option value="base64">Base64 bytes</option>
+        </select>
+      </label>
+      <label>Value<textarea id="entry-value" rows="12" spellcheck="false"></textarea></label>
+      <p class="dialog-help">Text values are encoded as UTF-8. Use Base64 bytes to preserve binary values.</p>
+      <div class="dialog-actions">
+        <button id="cancel-entry" class="button secondary" type="button">Cancel</button>
+        <button class="button primary" type="submit">Save entry</button>
+      </div>
+    </form>
+  </dialog>
+  <script src="/static/db.js"></script>
+</body>
+</html>

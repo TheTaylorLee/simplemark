@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · Simplemark</title>
+  <link rel="icon" href="/static/default-icon.svg?v=2">
+  <link rel="stylesheet" href="/static/app.css?v=17">
+</head>
+<body class="login-page" style="--page-color:{{.PageColor}};--glass:{{.GlassColor}};--glass-blur:{{.GlassBlur}}px;--bookmark-text:{{.BookmarkText}}">
+  {{if .BackgroundURL}}
+  <img class="login-wallpaper" src="{{.BackgroundURL}}" alt="" aria-hidden="true" style="opacity:{{.BackgroundOpacity}};filter:brightness({{.WallpaperBrightness}})">
+  {{end}}
+  <main class="login-container">
+    <form class="login-card{{if not .GlassEnabled}} no-glass{{end}}" method="post" action="/login">
+      <h1>Simplemark</h1>
+      <p>Sign in to continue.</p>
+      {{if .Error}}<p class="login-error" role="alert">{{.Error}}</p>{{end}}
+      <label>Username<input name="username" type="text" autocomplete="username" maxlength="128" required autofocus value="{{.Username}}"></label>
+      <label>Password
+        <span class="password-input-wrap">
+          <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+          <button type="button" class="password-peek" data-password-peek-for="login-password" data-password-label="password" aria-label="Show password" aria-pressed="false" title="Show password">Show</button>
+        </span>
+      </label>
+      <button type="submit">Sign in</button>
+    </form>
+  </main>
+  <script src="/static/password-peek.js?v=1"></script>
+</body>
+</html>

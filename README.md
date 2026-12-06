@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="static/default-icon.svg" width="64" height="64" alt="Simplemark favicon">
+  <img src="backend/static/default-icon.svg" width="64" height="64" alt="Simplemark favicon">
 </p>
 
 <h1 align="center">Simplemark</h1>
@@ -10,16 +10,16 @@ Simplemark organizes bookmarks and folders in a searchable tree served in a simp
 
 ## Features
 
-- Nested folders and bookmarks with drag-and-drop ordering and moving.
-- Bookmark links open in new tabs; favicons are fetched and stored locally.
-- Filter bookmarks by name, or send a query to enabled search sites. Search URL
-  templates use `%s`; Google is the initial default and Enter uses the selected
-  default site.
-- Chromium and Firefox-compatible Netscape HTML import and export.
-- Settings for the home-button destination, background, glass styling, text
-  colors, and bookmark/tab icons.
-- Search-site and bookmark icons are cached locally. Settings and assets persist
-  across container updates.
+- Searchable bookmarks and nested folders with drag-and-drop, local favicons,
+  and Chromium/Firefox-compatible import and export.
+- Responsive, customizable service widgets with drag-and-drop layouts,
+  resizable cards, themed styling, and up to three additional pages.
+- A broad range of service integrations, including Sonarr/Radarr calendar,
+  media and home automation services, and custom API/RSS widgets. Health and
+  performance monitoring is intentionally excluded.
+- Configurable search providers, backgrounds, colors, and icons.
+- Optional login and persistent BadgerDB storage. Service credentials are not
+  encrypted at rest; use HTTPS and restrict network access.
 
 ## Deploy with Docker Compose
 
@@ -36,6 +36,14 @@ Open [http://localhost:8090](http://localhost:8090). Check the service with:
 ```sh
 docker compose ps
 docker compose logs -f simplemark
+```
+
+If authentication prevents access, this recovery command disables login and
+clears the configured username and password hash without changing bookmarks,
+widgets, or other settings:
+
+```sh
+docker kill --signal=USR1 simplemark
 ```
 
 To update to the latest published image:
@@ -80,7 +88,8 @@ data/
 ├── backgrounds/  # uploaded page backgrounds
 ├── favicons/     # bookmark favicons, organized by folder path
 ├── icons/        # uploaded bookmark and tab icons
-└── search-icons/ # cached search-site favicons
+├── search-icons/ # cached search-site favicons
+└── widget-icons/ # cached themed service icons
 ```
 
 Back up the `data/` directory to preserve bookmarks, settings, and images. Keep
