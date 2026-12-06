@@ -142,5 +142,5 @@ When using the integrated browser, follow `.agent-local-instructions.md` if it
 is present.
 
 Keep the Go API, settings form, and frontend payloads consistent. Add focused
-tests for new backend behavior, update this guide and the README when behavior
+tests for new backend behavior, update this guide when behavior
 or deployment changes, and avoid unrelated edits.
