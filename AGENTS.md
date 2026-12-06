@@ -65,12 +65,15 @@ Keep the frontend dependency-free and the runtime lightweight.
   SVG. Respect the separate General, Appearance, and Search settings tabs.
 - Widgets are stored in the `widget_configs` setting and managed through
   `/api/widgets`; keep widget API credentials out of normal settings/widget
-  responses. Widget credentials are not encrypted at rest. Configured service
+  responses. Encrypt credential-capable fields at rest using the login-derived
+  key, including widget URLs, headers and request bodies. Configured service
   endpoints may be on the private network, so retain response-size and timeout
   bounds and document access restrictions.
-- Optional application authentication is disabled by default. Hash login
-  passwords with bcrypt, protect application and API routes, and preserve the
-  `SIGUSR1` recovery action that disables authentication and clears credentials.
+- Authentication is mandatory. New and previously unauthenticated instances
+  require setup; authenticated upgrades keep their login and encrypt legacy
+  widget credentials on login. Hash login passwords with bcrypt and protect
+  application and API routes. Credential changes must be crash-resumable.
+  `SIGUSR1` clears protected widget fields and requires a fresh setup.
 - The General settings tab controls zero to four optional widget pages, labeled
   0 through 3. The Widgets settings tab controls widget appearance and themed
   service icons. Widget storage and API page IDs remain
@@ -113,11 +116,13 @@ Keep the frontend dependency-free and the runtime lightweight.
 - Keep bookmark import/export in **Settings → General**, not in the page header.
 - The BadgerDB viewer/editor is a dedicated `/db` page linked from the bottom
   of **Settings → General**. Keep raw entry edits synchronized with the
-  in-memory store and reject mutations that make application records unreadable.
+  in-memory store and reject mutations that make application records unreadable;
+  authentication and widget records are read-only.
 - Full ZIP backup and restore lives in `backend/backup.go` and **Settings →
-  General**. It includes all non-authentication database keys and data files;
-  restore replaces data while preserving the destination's `setting:auth_`
-  keys. Service credentials are included in plaintext. When adding persistent
+  General**. New backups include authentication metadata and encrypted widget
+  fields; restore replaces the destination login and revokes sessions. Legacy
+  backups keep the destination login and have their widget fields encrypted on
+  import. When adding persistent
   data or changing authentication, encryption, or storage formats, update the
   backup format, compatibility checks, documentation, and round-trip tests.
 

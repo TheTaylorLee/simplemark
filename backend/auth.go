@@ -7,6 +7,7 @@ import (
 	"embed"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"log"
@@ -22,6 +23,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/dgraph-io/badger/v4"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -30,6 +32,7 @@ const (
 	authSessionLifetime  = 12 * time.Hour
 	authLoginWindow      = 15 * time.Minute
 	authLoginMaxAttempts = 5
+	authMaxPasswordBytes = 1024
 )
 
 //go:embed templates/login.html
@@ -38,6 +41,7 @@ var loginTemplateFiles embed.FS
 var loginTemplate = template.Must(template.ParseFS(loginTemplateFiles, "templates/login.html"))
 
 var authSessions = newAuthSessions()
+var authAccessMu sync.RWMutex
 var dummyAuthPasswordHash = func() []byte {
 	hash, err := bcrypt.GenerateFromPassword(authenticationPasswordInput("unused placeholder"), bcrypt.DefaultCost)
 	if err != nil {
@@ -59,6 +63,7 @@ type loginPageData struct {
 	GlassEnabled        bool
 	Error               string
 	Username            string
+	Setup               bool
 }
 
 type authSessionState struct {
@@ -202,7 +207,7 @@ func authenticationEnabled() bool {
 }
 
 func authPublicPath(path string) bool {
-	if path == "/login" || path == "/logout" {
+	if path == "/login" || path == "/logout" || path == "/setup" {
 		return true
 	}
 	for _, prefix := range []string{"/static/", "/backgrounds/", "/favicons/", "/icons/"} {
@@ -215,7 +220,36 @@ func authPublicPath(path string) bool {
 
 func authenticationMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !authenticationEnabled() || authPublicPath(r.URL.Path) {
+		exclusive := (r.URL.Path == "/login" || r.URL.Path == "/setup" || r.URL.Path == "/logout" ||
+			r.URL.Path == "/api/settings" || r.URL.Path == "/api/backup") && !safeHTTPMethod(r.Method)
+		if appStore != nil && appStore.Snapshot().Settings["auth_rotation"] != "" {
+			exclusive = true
+		}
+		if exclusive {
+			authAccessMu.Lock()
+			defer authAccessMu.Unlock()
+			if err := finishAuthenticationRotation(); err != nil {
+				log.Printf("finish authentication rotation: %v", err)
+				http.Error(w, "Credential update could not be completed", http.StatusServiceUnavailable)
+				return
+			}
+		} else {
+			authAccessMu.RLock()
+			defer authAccessMu.RUnlock()
+			if appStore != nil && appStore.Snapshot().Settings["auth_rotation"] != "" {
+				http.Error(w, "Credential update is pending; retry the request", http.StatusServiceUnavailable)
+				return
+			}
+		}
+		if !authenticationEnabled() && !authPublicPath(r.URL.Path) {
+			if strings.HasPrefix(r.URL.Path, "/api/") {
+				jsonOut(w, http.StatusUnauthorized, map[string]string{"error": "Authentication setup required"})
+			} else {
+				http.Redirect(w, r, "/setup", http.StatusSeeOther)
+			}
+			return
+		}
+		if authPublicPath(r.URL.Path) {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -245,7 +279,7 @@ func authenticationMiddleware(next http.Handler) http.Handler {
 
 func loginHandler(w http.ResponseWriter, r *http.Request) {
 	if !authenticationEnabled() {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
+		http.Redirect(w, r, "/setup", http.StatusSeeOther)
 		return
 	}
 	if authSessions.valid(r) {
@@ -280,15 +314,39 @@ func loginHandler(w http.ResponseWriter, r *http.Request) {
 	settings := appStore.Snapshot().Settings
 	username := strings.TrimSpace(r.FormValue("username"))
 	password := r.FormValue("password")
-	storedUsername := settings["auth_username"]
-	usernameMatches := subtle.ConstantTimeCompare([]byte(username), []byte(storedUsername)) == 1
 	passwordMatches := verifyAuthenticationPassword(settings["auth_password_hash"], password)
+	storedUsername := settings["auth_username"]
+	var key []byte
+	var unlockErr error
+	if passwordMatches && settings["auth_crypto_version"] == "1" {
+		key, unlockErr = unlockEncryptionKey(username, password, settings["auth_crypto_salt"])
+		if unlockErr != nil {
+			log.Printf("invalid authentication encryption metadata: %v", unlockErr)
+			http.Error(w, "Authentication data is invalid", http.StatusInternalServerError)
+			return
+		}
+		storedUsername, unlockErr = decryptLoginUsername(storedUsername, key)
+	}
+	usernameMatches := unlockErr == nil && subtle.ConstantTimeCompare([]byte(username), []byte(storedUsername)) == 1
 	if !usernameMatches || !passwordMatches {
 		authSessions.recordFailure(ip, now)
 		writeLoginPage(w, http.StatusUnauthorized, "Invalid username or password.", username)
 		return
 	}
 
+	if settings["auth_crypto_version"] != "1" {
+		key, unlockErr = initializeEncryption(username, password, false)
+		if unlockErr != nil {
+			log.Printf("migrate authentication encryption: %v", unlockErr)
+			http.Error(w, "Could not protect existing credentials", http.StatusInternalServerError)
+			return
+		}
+	}
+	if err := unlockAndNormalize(key); err != nil {
+		log.Printf("unlock widget configuration: %v", err)
+		http.Error(w, "Could not unlock widget configuration", http.StatusInternalServerError)
+		return
+	}
 	authSessions.clearAttempts(ip)
 	if err := authSessions.create(w, r); err != nil {
 		http.Error(w, "Could not create login session", http.StatusInternalServerError)
@@ -307,6 +365,12 @@ func logoutHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	authSessions.revoke(w, r)
+	authSessions.mu.Lock()
+	active := len(authSessions.sessions) != 0
+	authSessions.mu.Unlock()
+	if !active {
+		appStore.setEncryptionKey(nil)
+	}
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
@@ -337,6 +401,10 @@ func clientIP(remoteAddr string) string {
 }
 
 func writeLoginPage(w http.ResponseWriter, status int, message, username string) {
+	writeAuthenticationPage(w, status, message, username, false)
+}
+
+func writeAuthenticationPage(w http.ResponseWriter, status int, message, username string, setup bool) {
 	settings := appStore.Snapshot().Settings
 	backgroundURL := ""
 	backgroundName := strings.TrimSpace(settings["background"])
@@ -357,6 +425,7 @@ func writeLoginPage(w http.ResponseWriter, status int, message, username string)
 		GlassEnabled:        settings["glass_enabled"] == "true",
 		Error:               message,
 		Username:            username,
+		Setup:               setup,
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -398,51 +467,200 @@ func clampedSetting(value string, fallback, minimum, maximum int) int {
 	return parsed
 }
 
-func applyAuthenticationSettings(state *AppState, input Settings) (bool, error) {
-	enabled, exists := input["auth_enabled"]
-	if !exists {
-		return false, nil
-	}
-	if enabled != "true" && enabled != "false" {
-		return false, &authenticationSettingsError{message: "Authentication must be true or false"}
-	}
-	oldEnabled := state.Settings["auth_enabled"]
-	oldUsername := state.Settings["auth_username"]
-	oldPasswordHash := state.Settings["auth_password_hash"]
-	if enabled == "false" {
-		state.Settings["auth_enabled"] = "false"
-		state.Settings["auth_username"] = ""
-		state.Settings["auth_password_hash"] = ""
-		return oldEnabled != "false" || oldUsername != "" || oldPasswordHash != "", nil
-	}
+type authenticationRotation struct {
+	Username     string `json:"username"`
+	PasswordHash string `json:"passwordHash"`
+	Salt         string `json:"salt"`
+	Widgets      string `json:"widgets"`
+}
 
-	username := strings.TrimSpace(input["auth_username"])
-	if username == "" {
-		username = oldUsername
+func setupHandler(w http.ResponseWriter, r *http.Request) {
+	if authenticationEnabled() {
+		http.Redirect(w, r, "/login", http.StatusSeeOther)
+		return
 	}
-	if username == "" {
-		return false, &authenticationSettingsError{message: "A username is required to enable authentication"}
+	if r.Method == http.MethodGet {
+		writeAuthenticationPage(w, http.StatusOK, "", "", true)
+		return
 	}
-	if len(username) > 128 {
-		return false, &authenticationSettingsError{message: "Username must be 128 characters or fewer"}
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
 	}
+	if !sameOriginRequest(r) {
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
+	if err := r.ParseForm(); err != nil {
+		writeAuthenticationPage(w, http.StatusBadRequest, "Invalid setup request.", "", true)
+		return
+	}
+	username, password := strings.TrimSpace(r.FormValue("username")), r.FormValue("password")
+	if username == "" || len(username) > 128 || password == "" || len(password) > authMaxPasswordBytes || password != r.FormValue("confirm_password") {
+		writeAuthenticationPage(w, http.StatusBadRequest, "Enter a username and matching passwords of at most 1024 bytes.", username, true)
+		return
+	}
+	key, err := initializeEncryption(username, password, true)
+	if err != nil {
+		log.Printf("authentication setup failed: %v", err)
+		http.Error(w, "Could not set up authentication", http.StatusInternalServerError)
+		return
+	}
+	if err := unlockAndNormalize(key); err != nil {
+		log.Printf("unlock widget configuration: %v", err)
+		http.Error(w, "Could not unlock widget configuration", http.StatusInternalServerError)
+		return
+	}
+	if err := authSessions.create(w, r); err != nil {
+		http.Error(w, "Could not create login session", http.StatusInternalServerError)
+		return
+	}
+	http.Redirect(w, r, "/", http.StatusSeeOther)
+}
 
-	password := input["auth_password"]
-	passwordHash := oldPasswordHash
-	if password != "" {
-		hash, err := bcrypt.GenerateFromPassword(authenticationPasswordInput(password), bcrypt.DefaultCost)
+func initializeEncryption(username, password string, setup bool) ([]byte, error) {
+	key, salt, err := newEncryptionKey(username, password)
+	if err != nil {
+		return nil, err
+	}
+	encryptedUsername, err := encryptedLoginUsername(username, key)
+	if err != nil {
+		return nil, err
+	}
+	var hash string
+	if setup {
+		generated, err := bcrypt.GenerateFromPassword(authenticationPasswordInput(password), bcrypt.DefaultCost)
 		if err != nil {
-			return false, fmt.Errorf("Could not securely hash the password: %w", err)
+			return nil, err
 		}
-		passwordHash = authenticationPasswordHashPrefix + string(hash)
+		hash = authenticationPasswordHashPrefix + string(generated)
 	}
-	if passwordHash == "" {
-		return false, &authenticationSettingsError{message: "A password is required to enable authentication"}
+	err = appStore.Update(func(state *AppState) error {
+		if (state.Settings["auth_enabled"] == "true") == setup || state.Settings["auth_crypto_version"] != "" {
+			return fmt.Errorf("authentication state changed during initialization")
+		}
+		encrypted, err := encodeWidgetFields(state.Settings[widgetSettingsKey], key, true)
+		if err != nil {
+			return err
+		}
+		state.Settings[widgetSettingsKey] = encrypted
+		state.Settings["auth_username"] = encryptedUsername
+		state.Settings["auth_crypto_salt"] = salt
+		state.Settings["auth_crypto_version"] = "1"
+		state.Settings["auth_enabled"] = "true"
+		if setup {
+			state.Settings["auth_password_hash"] = hash
+		}
+		return nil
+	})
+	if err != nil {
+		clear(key)
+		return nil, err
 	}
-	state.Settings["auth_enabled"] = "true"
-	state.Settings["auth_username"] = username
-	state.Settings["auth_password_hash"] = passwordHash
-	return oldEnabled != "true" || oldUsername != username || oldPasswordHash != passwordHash, nil
+	if err := appStore.db.RunValueLogGC(0.5); err != nil && err != badger.ErrNoRewrite && err != badger.ErrRejected {
+		log.Printf("legacy value-log cleanup: %v", err)
+	}
+	return key, nil
+}
+
+func unlockAndNormalize(key []byte) error {
+	appStore.setEncryptionKey(key)
+	if err := appStore.Update(normalizeStoredWidgetConfigs); err != nil {
+		appStore.setEncryptionKey(nil)
+		return err
+	}
+	return nil
+}
+
+func rotateAuthentication(username, currentPassword, password string) error {
+	state := appStore.Snapshot()
+	if username == "" || len(username) > 128 || currentPassword == "" || password == "" || len(password) > authMaxPasswordBytes {
+		return &authenticationSettingsError{message: "Enter the username, current password, and desired password of at most 1024 bytes"}
+	}
+	if !verifyAuthenticationPassword(state.Settings["auth_password_hash"], currentPassword) {
+		return &authenticationSettingsError{message: "Current password is incorrect"}
+	}
+	oldKey := appStore.encryptionKey()
+	oldUsername, err := decryptLoginUsername(state.Settings["auth_username"], oldKey)
+	if err != nil {
+		return fmt.Errorf("current authentication is locked: %w", err)
+	}
+	verifiedKey, err := unlockEncryptionKey(oldUsername, currentPassword, state.Settings["auth_crypto_salt"])
+	if err != nil || subtle.ConstantTimeCompare(oldKey, verifiedKey) != 1 {
+		return &authenticationSettingsError{message: "Current password is incorrect"}
+	}
+	plain, err := encodeWidgetFields(state.Settings[widgetSettingsKey], oldKey, false)
+	if err != nil {
+		return err
+	}
+	newKey, salt, err := newEncryptionKey(username, password)
+	if err != nil {
+		return err
+	}
+	defer clear(newKey)
+	encrypted, err := encodeWidgetFields(plain, newKey, true)
+	if err != nil {
+		return err
+	}
+	newUsername, err := encryptedLoginUsername(username, newKey)
+	if err != nil {
+		return err
+	}
+	hash, err := bcrypt.GenerateFromPassword(authenticationPasswordInput(password), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	rotation, err := json.Marshal(authenticationRotation{
+		Username: newUsername, PasswordHash: authenticationPasswordHashPrefix + string(hash),
+		Salt: salt, Widgets: encrypted,
+	})
+	if err != nil {
+		return err
+	}
+	if err := appStore.Update(func(state *AppState) error {
+		state.Settings["auth_rotation"] = string(rotation)
+		return nil
+	}); err != nil {
+		return err
+	}
+	return finishAuthenticationRotation()
+}
+
+func finishAuthenticationRotation() error {
+	if appStore == nil {
+		return nil
+	}
+	raw := appStore.Snapshot().Settings["auth_rotation"]
+	if raw == "" {
+		return nil
+	}
+	var rotation authenticationRotation
+	if err := json.Unmarshal([]byte(raw), &rotation); err != nil {
+		return fmt.Errorf("invalid credential rotation: %w", err)
+	}
+	salt, err := base64.RawStdEncoding.DecodeString(rotation.Salt)
+	if err != nil || len(salt) != 16 || !strings.HasPrefix(rotation.Username, widgetEncryptionPrefix) ||
+		!strings.HasPrefix(rotation.PasswordHash, authenticationPasswordHashPrefix) {
+		return fmt.Errorf("invalid credential rotation metadata")
+	}
+	if err := appStore.Update(func(state *AppState) error {
+		if state.Settings["auth_rotation"] != raw {
+			return fmt.Errorf("credential rotation changed")
+		}
+		state.Settings["auth_username"] = rotation.Username
+		state.Settings["auth_password_hash"] = rotation.PasswordHash
+		state.Settings["auth_crypto_salt"] = rotation.Salt
+		state.Settings["auth_crypto_version"] = "1"
+		state.Settings[widgetSettingsKey] = rotation.Widgets
+		delete(state.Settings, "auth_rotation")
+		return nil
+	}); err != nil {
+		return err
+	}
+	appStore.setEncryptionKey(nil)
+	authSessions.clear()
+	return nil
 }
 
 func authenticationPasswordInput(password string) []byte {
@@ -463,14 +681,24 @@ func verifyAuthenticationPassword(storedHash, password string) bool {
 	return bcrypt.CompareHashAndPassword([]byte(storedHash), []byte(password)) == nil
 }
 
-func publicSettings(settings Settings) Settings {
+func publicSettings(settings Settings) (Settings, error) {
 	delete(settings, widgetSettingsKey)
 	delete(settings, "home_url")
 	delete(settings, "show_home_button")
 	passwordConfigured := settings["auth_password_hash"] != ""
 	delete(settings, "auth_password_hash")
+	delete(settings, "auth_crypto_salt")
+	delete(settings, "auth_crypto_version")
+	delete(settings, "auth_rotation")
+	if appStore != nil && strings.HasPrefix(settings["auth_username"], widgetEncryptionPrefix) {
+		username, err := decryptLoginUsername(settings["auth_username"], appStore.encryptionKey())
+		if err != nil {
+			return nil, err
+		}
+		settings["auth_username"] = username
+	}
 	settings["auth_password_configured"] = strconv.FormatBool(passwordConfigured)
-	return settings
+	return settings, nil
 }
 
 func resetAuthentication() error {
@@ -478,14 +706,23 @@ func resetAuthentication() error {
 		return fmt.Errorf("application store is not open")
 	}
 	if err := appStore.Update(func(state *AppState) error {
+		cleared, err := clearProtectedWidgetFields(state.Settings[widgetSettingsKey])
+		if err != nil {
+			return err
+		}
+		state.Settings[widgetSettingsKey] = cleared
 		state.Settings["auth_enabled"] = "false"
 		state.Settings["auth_username"] = ""
 		state.Settings["auth_password_hash"] = ""
+		delete(state.Settings, "auth_crypto_version")
+		delete(state.Settings, "auth_crypto_salt")
+		delete(state.Settings, "auth_rotation")
 		return nil
 	}); err != nil {
 		return err
 	}
 	authSessions.clear()
+	appStore.setEncryptionKey(nil)
 	return nil
 }
 
@@ -494,11 +731,17 @@ func registerAuthResetSignal() {
 	signal.Notify(signals, syscall.SIGUSR1)
 	go func() {
 		for range signals {
+			backupMu.RLock()
+			authAccessMu.Lock()
 			if err := resetAuthentication(); err != nil {
+				authAccessMu.Unlock()
+				backupMu.RUnlock()
 				log.Printf("authentication recovery failed: %v", err)
 				continue
 			}
-			log.Printf("authentication disabled and credentials cleared by recovery signal")
+			authAccessMu.Unlock()
+			backupMu.RUnlock()
+			log.Printf("authentication reset; setup is required and protected widget fields were cleared")
 		}
 	}()
 }

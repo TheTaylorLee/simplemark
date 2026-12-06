@@ -1580,9 +1580,7 @@ $("#import-button").onclick = async () => {
 $("#export-button").onclick = () => { location.href = "/api/export"; };
 
 $("#export-backup").onclick = () => {
-  if (confirm("The backup contains unencrypted service credentials. Store it securely. Continue?")) {
-    location.href = "/api/backup";
-  }
+  location.href = "/api/backup";
 };
 $("#restore-backup").onclick = async () => {
   const file = $("#restore-backup-file").files[0];
@@ -1590,7 +1588,7 @@ $("#restore-backup").onclick = async () => {
     alert("Select a backup ZIP to restore.");
     return;
   }
-  if (!confirm("Replace all application data with this backup? The current website login will be kept. This cannot be undone.")) return;
+  if (!confirm("Replace all application data with this backup? New backups replace the website login; older backups keep it. This cannot be undone.")) return;
   const form = new FormData();
   form.append("file", file);
   const button = $("#restore-backup");
@@ -1631,8 +1629,8 @@ for (const button of mobileActions.querySelectorAll("button")) {
 async function openSettings() {
   settings = await api("/api/settings");
   searchSites = parseSearchSites(settings.search_sites);
-  $("#auth-enabled").checked = settings.auth_enabled === "true";
   $("#auth-username").value = settings.auth_username || "";
+  $("#auth-current-password").value = "";
   $("#auth-password").value = "";
   updateAuthenticationControls();
   $("#background-mode").value = settings.background_mode || "color";
@@ -1664,20 +1662,11 @@ async function openSettings() {
 }
 
 function updateAuthenticationControls() {
-  const enabled = $("#auth-enabled").checked;
-  const hasSavedPassword = settings.auth_password_configured === "true";
-  $("#auth-username").required = enabled;
-  $("#auth-password").required = enabled && !hasSavedPassword;
-  $("#auth-password").placeholder = hasSavedPassword
-    ? "Leave blank to keep the current password"
-    : "Enter a password";
-  $("#auth-password-help").textContent = hasSavedPassword
-    ? "Leave the password blank to keep it. Changing authentication settings signs out existing sessions."
-    : "Authentication is disabled by default. Passwords are stored as bcrypt hashes.";
+  $("#auth-username").required = true;
+  $("#auth-password").placeholder = "Leave blank unless changing credentials";
   $("#logout-button").hidden = settings.auth_enabled !== "true";
 }
 
-$("#auth-enabled").addEventListener("change", updateAuthenticationControls);
 $("#logout-button").addEventListener("click", async () => {
   try {
     await fetch("/logout", {method:"POST"});
@@ -2606,17 +2595,19 @@ $("#reset-web-icon").onclick = () => {
 };
 
 async function saveSettings(closeAfterSave) {
-  const previousAuthEnabled = settings.auth_enabled === "true";
   const previousAuthUsername = settings.auth_username || "";
-  const nextAuthEnabled = $("#auth-enabled").checked;
   const nextAuthUsername = $("#auth-username").value.trim();
   const authPassword = $("#auth-password").value;
-  const authChanged = previousAuthEnabled !== nextAuthEnabled ||
-    (nextAuthEnabled && (previousAuthUsername !== nextAuthUsername || authPassword !== ""));
+  const authCurrentPassword = $("#auth-current-password").value;
+  const authChanged = previousAuthUsername !== nextAuthUsername || authPassword !== "";
+  if (authChanged && (!authCurrentPassword || !authPassword)) {
+    alert("Enter the current password and desired password to change credentials.");
+    return;
+  }
   const payload = {
-    auth_enabled: String(nextAuthEnabled),
     auth_username: nextAuthUsername,
     auth_password: authPassword,
+    auth_current_password: authCurrentPassword,
     search_sites: JSON.stringify(searchSites),
     background: settings.background || "",
     background_mode: $("#background-mode").value,
@@ -2638,6 +2629,7 @@ async function saveSettings(closeAfterSave) {
   try {
     settings = await api("/api/settings", { method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload) });
     $("#auth-password").value = "";
+    $("#auth-current-password").value = "";
     updateAuthenticationControls();
     if (authChanged) {
       window.location.replace("/");

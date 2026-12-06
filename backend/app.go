@@ -63,9 +63,11 @@ type AppState struct {
 }
 
 type Store struct {
-	db    *badger.DB
-	mu    sync.RWMutex
-	state AppState
+	db        *badger.DB
+	mu        sync.RWMutex
+	state     AppState
+	keyMu     sync.RWMutex
+	widgetKey []byte
 }
 
 var appStore *Store
@@ -318,9 +320,6 @@ func main() {
 		log.Fatal(err)
 	}
 	defer appStore.db.Close()
-	if err := appStore.Update(normalizeStoredWidgetConfigs); err != nil {
-		log.Fatal(err)
-	}
 	registerAuthResetSignal()
 	go func() {
 		backupMu.RLock()
@@ -335,6 +334,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServer(http.Dir("/app")))
 	mux.HandleFunc("/login", loginHandler)
+	mux.HandleFunc("/setup", setupHandler)
 	mux.HandleFunc("/logout", logoutHandler)
 	mux.HandleFunc("/db", dbPageHandler)
 	mux.HandleFunc("/api/db/entries", dbEntriesHandler)
@@ -468,6 +468,9 @@ func writeDBEntry(store *Store, originalKey, key string, value []byte) error {
 	if !validDBEntryKey(key) || (originalKey != "" && !validDBEntryKey(originalKey)) {
 		return fmt.Errorf("%w: keys must be valid UTF-8 and between 1 and 1024 bytes", errDBEntryInvalid)
 	}
+	if protectedDBKey(key) || protectedDBKey(originalKey) {
+		return fmt.Errorf("%w: authentication and widget records cannot be edited directly", errDBEntryInvalid)
+	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
 
@@ -519,6 +522,9 @@ func deleteDBEntry(store *Store, key string) error {
 	if !validDBEntryKey(key) {
 		return fmt.Errorf("%w: keys must be valid UTF-8 and between 1 and 1024 bytes", errDBEntryInvalid)
 	}
+	if protectedDBKey(key) {
+		return fmt.Errorf("%w: authentication and widget records cannot be deleted directly", errDBEntryInvalid)
+	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
 
@@ -546,6 +552,10 @@ func deleteDBEntry(store *Store, key string) error {
 	}
 	store.state = normalized
 	return nil
+}
+
+func protectedDBKey(key string) bool {
+	return strings.HasPrefix(key, settingKeyPrefix+"auth_") || key == settingKeyPrefix+widgetSettingsKey
 }
 
 func dbEntryErrorStatus(err error) int {
@@ -1306,7 +1316,12 @@ func reorderHandler(w http.ResponseWriter, r *http.Request) {
 
 func settingsHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		jsonOut(w, http.StatusOK, publicSettings(appStore.Snapshot().Settings))
+		settings, err := publicSettings(appStore.Snapshot().Settings)
+		if err != nil {
+			jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Authentication settings are locked"})
+			return
+		}
+		jsonOut(w, http.StatusOK, settings)
 		return
 	}
 	if r.Method != http.MethodPut {
@@ -1319,7 +1334,7 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	authInput := make(Settings)
-	for _, key := range []string{"auth_enabled", "auth_username", "auth_password"} {
+	for _, key := range []string{"auth_enabled", "auth_username", "auth_password", "auth_current_password"} {
 		if value, exists := input[key]; exists {
 			authInput[key] = value
 			delete(input, key)
@@ -1374,13 +1389,33 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 		"search_sites": true, "widget_pages": true,
 		"widget_icon_style": true, "widget_font_size": true,
 	}
-	authChanged := false
-	err := appStore.Update(func(state *AppState) error {
-		var err error
-		authChanged, err = applyAuthenticationSettings(state, authInput)
-		if err != nil {
-			return err
+	if enabled, exists := authInput["auth_enabled"]; exists && enabled != "true" {
+		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Authentication cannot be disabled"})
+		return
+	}
+	current, err := publicSettings(appStore.Snapshot().Settings)
+	if err != nil {
+		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Authentication settings are locked"})
+		return
+	}
+	username, hasUsername := authInput["auth_username"]
+	if !hasUsername {
+		username = current["auth_username"]
+	}
+	authChanged := authInput["auth_password"] != "" || (hasUsername && strings.TrimSpace(username) != current["auth_username"])
+	if authChanged {
+		if err := rotateAuthentication(strings.TrimSpace(username), authInput["auth_current_password"], authInput["auth_password"]); err != nil {
+			var authErr *authenticationSettingsError
+			if errors.As(err, &authErr) {
+				jsonOut(w, http.StatusBadRequest, map[string]string{"error": authErr.Error()})
+			} else {
+				log.Printf("change authentication: %v", err)
+				jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Could not change authentication"})
+			}
+			return
 		}
+	}
+	err = appStore.Update(func(state *AppState) error {
 		for key, value := range input {
 			if allowed[key] {
 				state.Settings[key] = value
@@ -1389,18 +1424,19 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
-		var authErr *authenticationSettingsError
-		if errors.As(err, &authErr) {
-			jsonOut(w, http.StatusBadRequest, map[string]string{"error": authErr.Error()})
-			return
-		}
 		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
 	if authChanged {
-		authSessions.clear()
+		jsonOut(w, http.StatusOK, map[string]string{"status": "authentication updated"})
+		return
 	}
-	jsonOut(w, http.StatusOK, publicSettings(appStore.Snapshot().Settings))
+	settings, err := publicSettings(appStore.Snapshot().Settings)
+	if err != nil {
+		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Authentication settings are locked"})
+		return
+	}
+	jsonOut(w, http.StatusOK, settings)
 }
 
 func parseSearchSites(raw string) ([]SearchSite, error) {

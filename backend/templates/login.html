@@ -12,18 +12,19 @@
   <img class="login-wallpaper" src="{{.BackgroundURL}}" alt="" aria-hidden="true" style="opacity:{{.BackgroundOpacity}};filter:brightness({{.WallpaperBrightness}})">
   {{end}}
   <main class="login-container">
-    <form class="login-card{{if not .GlassEnabled}} no-glass{{end}}" method="post" action="/login">
+    <form class="login-card{{if not .GlassEnabled}} no-glass{{end}}" method="post" action="{{if .Setup}}/setup{{else}}/login{{end}}">
       <h1>Simplemark</h1>
-      <p>Sign in to continue.</p>
+      <p>{{if .Setup}}Create a username and password to protect this instance.{{else}}Sign in to continue.{{end}}</p>
       {{if .Error}}<p class="login-error" role="alert">{{.Error}}</p>{{end}}
       <label>Username<input name="username" type="text" autocomplete="username" maxlength="128" required autofocus value="{{.Username}}"></label>
       <label>Password
         <span class="password-input-wrap">
-          <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+          <input id="login-password" name="password" type="password" autocomplete="{{if .Setup}}new-password{{else}}current-password{{end}}" required>
           <button type="button" class="password-peek" data-password-peek-for="login-password" data-password-label="password" aria-label="Show password" aria-pressed="false" title="Show password">Show</button>
         </span>
       </label>
-      <button type="submit">Sign in</button>
+      {{if .Setup}}<label>Confirm password<input name="confirm_password" type="password" autocomplete="new-password" required></label>{{end}}
+      <button type="submit">{{if .Setup}}Set credentials{{else}}Sign in{{end}}</button>
     </form>
   </main>
   <script src="/static/password-peek.js?v=1"></script>

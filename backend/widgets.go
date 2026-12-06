@@ -652,6 +652,18 @@ func widgetConfigs(state AppState) ([]WidgetConfig, error) {
 	if err := json.Unmarshal([]byte(raw), &widgets); err != nil {
 		return nil, fmt.Errorf("saved widget configuration is invalid: %w", err)
 	}
+	if state.Settings["auth_crypto_version"] == "1" {
+		if appStore == nil {
+			return nil, errors.New("widget encryption key is unavailable")
+		}
+		key := appStore.encryptionKey()
+		if len(key) == 0 {
+			return nil, errors.New("widget encryption key is locked; sign in again")
+		}
+		if err := transformWidgetFields(widgets, key, false); err != nil {
+			return nil, err
+		}
+	}
 	return widgets, nil
 }
 
@@ -694,6 +706,26 @@ func normalizeStoredWidgetConfigs(state *AppState) error {
 }
 
 func saveWidgetConfigs(state *AppState, widgets []WidgetConfig) error {
+	if state.Settings["auth_crypto_version"] == "1" {
+		if appStore == nil {
+			return errors.New("widget encryption key is unavailable")
+		}
+		key := appStore.encryptionKey()
+		if len(key) == 0 {
+			return errors.New("widget encryption key is locked; sign in again")
+		}
+		// Copy before encryption so callers can safely continue using plaintext.
+		raw, err := json.Marshal(widgets)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(raw, &widgets); err != nil {
+			return err
+		}
+		if err := transformWidgetFields(widgets, key, true); err != nil {
+			return err
+		}
+	}
 	raw, err := json.Marshal(widgets)
 	if err != nil {
 		return err
