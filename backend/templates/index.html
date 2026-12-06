@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Simplemark</title>
   <link id="page-icon" rel="icon" href="/static/default-icon.svg?v=2">
-  <link rel="stylesheet" href="/static/app.css?v=13">
+  <link rel="stylesheet" href="/static/app.css?v=20">
 </head>
 <body>
   <header class="topbar">
@@ -120,7 +120,12 @@
           <h3>Authentication</h3>
           <label class="settings-checkbox"><input id="auth-enabled" type="checkbox">Require login</label>
           <label>Username<input id="auth-username" type="text" maxlength="128" autocomplete="username"></label>
-          <label>Password<input id="auth-password" type="password" autocomplete="new-password"></label>
+          <label>Password
+            <span class="password-input-wrap">
+              <input id="auth-password" type="password" autocomplete="new-password">
+              <button type="button" class="password-peek" data-password-peek-for="auth-password" data-password-label="password" aria-label="Show password" aria-pressed="false" title="Show password">Show</button>
+            </span>
+          </label>
           <p id="auth-password-help" class="settings-help">Authentication is disabled by default. Passwords are stored as bcrypt hashes.</p>
         </section>
         <a id="open-db-button" class="settings-db-button" href="/db" target="_blank" rel="noopener">Open DB</a>
@@ -185,6 +190,8 @@
       <div id="widgets-settings-panel" class="settings-panel" role="tabpanel" hidden>
         <section>
           <h3>Widget pages</h3>
+          <label>Widget text size <span id="widget-font-size-value">15px</span><input type="range" min="13" max="18" step="1" id="widget-font-size"></label>
+          <p class="settings-help">Adjust widget text readability without changing card dimensions.</p>
           <label>Additional numbered pages
             <select id="widget-page-count">
               <option value="0">0 pages</option>
@@ -208,6 +215,7 @@
         </section>
         <section>
           <h3>Configured widgets</h3>
+          <p class="settings-help">Upload an SVG, PNG, JPEG, or GIF icon for an individual widget, or reset it to the matched service icon.</p>
           <div id="widget-settings-list" class="widget-settings-list"></div>
         </section>
       </div>
@@ -242,6 +250,7 @@
       <path d="M17 7l-1.41 1.41L17.17 10H8v2h9.17l-1.58 1.59L17 15l4-4zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z"/>
     </svg>
   </button>
-  <script src="/static/app.js?v=13"></script>
+  <script src="/static/password-peek.js?v=1"></script>
+  <script src="/static/app.js?v=20"></script>
 </body>
 </html>

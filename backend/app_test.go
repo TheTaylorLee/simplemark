@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -386,6 +387,57 @@ func TestWidgetConfigValidatesTypeSizeEndpointAndFieldLimit(t *testing.T) {
 	}
 }
 
+func TestSonarrAndRadarrWidgetsHandleLargeLibraryResponses(t *testing.T) {
+	entry := `{"monitored":true,"hasFile":true,"overview":"` + strings.Repeat("x", 2048) + `"}`
+	libraryResponse := "[" + strings.Repeat(entry+",", 1099) + entry + "]"
+	if len(libraryResponse) <= maxWidgetResponseBytes {
+		t.Fatal("test library response must exceed the standard widget response limit")
+	}
+
+	for _, testCase := range []struct {
+		widgetType string
+		path       string
+		expected   []string
+	}{
+		{widgetType: "sonarr", path: "series", expected: []string{"1100", "1100", "0", "5"}},
+		{widgetType: "radarr", path: "movie", expected: []string{"1100", "1100", "0", "5"}},
+	} {
+		t.Run(testCase.widgetType, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("X-Api-Key") != "arr-key" {
+					http.Error(w, "missing API key", http.StatusUnauthorized)
+					return
+				}
+				switch r.URL.Path {
+				case "/api/v3/" + testCase.path:
+					_, _ = io.WriteString(w, libraryResponse)
+				case "/api/v3/queue/status":
+					_, _ = io.WriteString(w, `{"totalCount":5}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+
+			definition := widgetDefinitionByType[testCase.widgetType]
+			widget := WidgetConfig{
+				Name: testCase.widgetType, Type: testCase.widgetType,
+				Options: map[string]string{"endpoint": server.URL, "api_key": "arr-key"},
+				Fields:  definition.DefaultFields,
+			}
+			data, err := fetchWidgetData(httptest.NewRequest(http.MethodGet, "/", nil), widget)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for index, want := range testCase.expected {
+				if got := data.Fields[index].Value; got != want {
+					t.Errorf("field %d: got %q, want %q", index, got, want)
+				}
+			}
+		})
+	}
+}
+
 func TestFetchWidgetDataUsesCredentialsAndJSONPaths(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Api-Key") != "private-token" {
@@ -529,6 +581,22 @@ func TestSeerrWidgetUsesNativeRequestCountEndpoint(t *testing.T) {
 	}
 }
 
+func TestSeerrWidgetReportsRejectedAPIKey(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+	}))
+	defer server.Close()
+
+	widget := WidgetConfig{
+		Name: "Seerr", Type: "seerr",
+		Options: map[string]string{"endpoint": server.URL, "api_key": "seerr-key"},
+	}
+	_, err := fetchWidgetData(httptest.NewRequest(http.MethodGet, "/", nil), widget)
+	if err == nil || !strings.Contains(err.Error(), "rejected the API key (HTTP 403)") {
+		t.Fatalf("unexpected Seerr authorization error: %v", err)
+	}
+}
+
 func TestArrWidgetsUseNativeLibraryAndQueueEndpoints(t *testing.T) {
 	for _, testCase := range []struct {
 		widgetType string
@@ -536,10 +604,10 @@ func TestArrWidgetsUseNativeLibraryAndQueueEndpoints(t *testing.T) {
 		resource   string
 		expected   []string
 	}{
-		{widgetType: "sonarr", version: "v3", resource: "series", expected: []string{"3", "2", "3"}},
-		{widgetType: "radarr", version: "v3", resource: "movie", expected: []string{"3", "1", "1", "3"}},
-		{widgetType: "lidarr", version: "v1", resource: "artist", expected: []string{"3", "2", "3"}},
-		{widgetType: "readarr", version: "v1", resource: "book", expected: []string{"3", "1", "3"}},
+		{widgetType: "sonarr", version: "v3", resource: "series", expected: []string{"4", "3", "3", "3"}},
+		{widgetType: "radarr", version: "v3", resource: "movie", expected: []string{"4", "1", "1", "3"}},
+		{widgetType: "lidarr", version: "v1", resource: "artist", expected: []string{"4", "3", "3"}},
+		{widgetType: "readarr", version: "v1", resource: "book", expected: []string{"4", "1", "3"}},
 	} {
 		t.Run(testCase.widgetType, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -549,7 +617,7 @@ func TestArrWidgetsUseNativeLibraryAndQueueEndpoints(t *testing.T) {
 				}
 				switch r.URL.Path {
 				case "/arr/api/" + testCase.version + "/" + testCase.resource:
-					_, _ = fmt.Fprint(w, `[{"monitored":true,"hasFile":true,"statistics":{"bookFileCount":2}},{"monitored":false},{"monitored":true}]`)
+					_, _ = fmt.Fprint(w, `[{"monitored":true,"hasFile":true,"statistics":{"bookFileCount":2,"episodeCount":5,"episodeFileCount":2}},{"monitored":false},{"monitored":true,"isAvailable":true},{"monitored":true,"isAvailable":false}]`)
 				case "/arr/api/" + testCase.version + "/queue/status":
 					_, _ = fmt.Fprint(w, `{"totalCount":3}`)
 				case "/arr/api/" + testCase.version + "/queue":
@@ -646,6 +714,31 @@ func TestProwlarrAndBazarrUseNativeAPIs(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestBazarrWantedCountSupportsLargeResponses(t *testing.T) {
+	responseBody := fmt.Sprintf(`{"data":[{"title":%q}],"total":17}`, strings.Repeat("x", maxWidgetResponseBytes))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("apikey") != "bazarr-key" {
+			http.Error(w, "missing API key", http.StatusUnauthorized)
+			return
+		}
+		_, _ = fmt.Fprint(w, responseBody)
+	}))
+	defer server.Close()
+
+	widget := WidgetConfig{
+		Name: "Bazarr", Type: "bazarr",
+		Options: map[string]string{"endpoint": server.URL, "api_key": "bazarr-key"},
+		Fields:  widgetDefinitionByType["bazarr"].DefaultFields,
+	}
+	data, err := fetchWidgetData(httptest.NewRequest(http.MethodGet, "/", nil), widget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data.Fields) != 2 || data.Fields[0].Value != "17" || data.Fields[1].Value != "17" {
+		t.Fatalf("unexpected Bazarr wanted counts: %+v", data.Fields)
 	}
 }
 
@@ -1153,6 +1246,51 @@ func TestQBittorrentWidgetUsesAPIKeyAndShowsLeechProgress(t *testing.T) {
 	}
 }
 
+func TestQBittorrentWidgetAllowsUnauthenticatedAPIAndOptionalCredentials(t *testing.T) {
+	var usernameOption, passwordOption WidgetOption
+	for _, option := range widgetDefinitionByType["qbittorrent"].Options {
+		switch option.Name {
+		case "username":
+			usernameOption = option
+		case "password":
+			passwordOption = option
+		}
+	}
+	if usernameOption.Required || passwordOption.Required ||
+		!strings.Contains(usernameOption.Label, "optional") || !strings.Contains(passwordOption.Label, "optional") {
+		t.Fatal("qBittorrent username and password should be clearly optional")
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v2/torrents/info" {
+			t.Errorf("unauthenticated qBittorrent request used unexpected path %q", r.URL.Path)
+		}
+		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
+			t.Errorf("unauthenticated qBittorrent request unexpectedly sent credentials: %v", r.Header)
+		}
+		_, _ = fmt.Fprint(w, `[]`)
+	}))
+	defer server.Close()
+
+	widget := WidgetConfig{
+		Name: "qBittorrent", Type: "qbittorrent", Width: 4, Height: 1,
+		Options: map[string]string{"endpoint": server.URL},
+		Fields:  widgetDefinitionByType["qbittorrent"].DefaultFields,
+	}
+	if err := validateWidgetConfig(widget); err != nil {
+		t.Fatalf("qBittorrent config without credentials was rejected: %v", err)
+	}
+	if _, err := fetchQBittorrentWidgetData(context.Background(), widget); err != nil {
+		t.Fatalf("unauthenticated qBittorrent API request failed: %v", err)
+	}
+
+	widget.Options["username"] = "only-user"
+	if _, err := fetchQBittorrentWidgetData(context.Background(), widget); err == nil ||
+		!strings.Contains(err.Error(), "Both qBittorrent username and password are required") {
+		t.Fatalf("partial qBittorrent credentials returned unexpected error: %v", err)
+	}
+}
+
 func TestAdGuardHomeWidgetFetchesStatsWithBasicAuth(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/control/stats" {
@@ -1564,7 +1702,7 @@ func TestSettingsEndpointsDoNotReturnWidgetConfigurations(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, method := range []string{http.MethodGet, http.MethodPut} {
-		body := strings.NewReader(`{"widget_pages":"1","widget_icon_style":"light","show_home_button":"false","wallpaper_brightness":"125"}`)
+		body := strings.NewReader(`{"widget_pages":"1","widget_icon_style":"light","widget_font_size":"16","show_home_button":"false","wallpaper_brightness":"125"}`)
 		response := httptest.NewRecorder()
 		settingsHandler(response, httptest.NewRequest(method, "/api/settings", body))
 		if response.Code != http.StatusOK {
@@ -1575,6 +1713,9 @@ func TestSettingsEndpointsDoNotReturnWidgetConfigurations(t *testing.T) {
 		}
 		if method == http.MethodPut && !strings.Contains(response.Body.String(), `"widget_icon_style":"light"`) {
 			t.Fatalf("settings response did not return selected widget icon style: %s", response.Body.String())
+		}
+		if method == http.MethodPut && !strings.Contains(response.Body.String(), `"widget_font_size":"16"`) {
+			t.Fatalf("settings response did not return selected widget font size: %s", response.Body.String())
 		}
 		if method == http.MethodPut && !strings.Contains(response.Body.String(), `"show_home_button":"false"`) {
 			t.Fatalf("settings response did not return home-button visibility: %s", response.Body.String())
@@ -1587,6 +1728,11 @@ func TestSettingsEndpointsDoNotReturnWidgetConfigurations(t *testing.T) {
 	settingsHandler(response, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"wallpaper_brightness":"201"}`)))
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("out-of-range wallpaper brightness returned %d, want %d", response.Code, http.StatusBadRequest)
+	}
+	response = httptest.NewRecorder()
+	settingsHandler(response, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"widget_font_size":"19"}`)))
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("out-of-range widget font size returned %d, want %d", response.Code, http.StatusBadRequest)
 	}
 }
 
@@ -1686,6 +1832,178 @@ func TestWidgetIconSyncDownloadsOnlyMissingThemeVariants(t *testing.T) {
 	}
 }
 
+func TestWidgetIconSyncFallsBackToDashboardDockhandAsset(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/primary/tree":
+			_, _ = io.WriteString(w, `{"tree":[]}`)
+		case "/fallback/tree":
+			_, _ = io.WriteString(w, `{"tree":[
+				{"path":"svg/dockhand-svg.svg"},
+				{"path":"svg/dockhand-svg-light.svg"},
+				{"path":"svg/dockhand-svg-dark.svg"}
+			]}`)
+		case "/fallback/raw/svg/dockhand-svg.svg",
+			"/fallback/raw/svg/dockhand-svg-light.svg",
+			"/fallback/raw/svg/dockhand-svg-dark.svg":
+			_, _ = io.WriteString(w, "<svg>dashboard icon</svg>")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	cacheDir := t.TempDir()
+	err := syncWidgetIconsWithFallbackFrom(
+		context.Background(),
+		cacheDir,
+		server.URL+"/primary/tree",
+		server.URL+"/primary/raw/",
+		server.URL+"/fallback/tree",
+		server.URL+"/fallback/raw/",
+		server.Client(),
+		[]WidgetDefinition{{Type: "dockhand", Name: "Dockhand"}},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, style := range []string{"colored", "light", "dark"} {
+		path, err := widgetIconCachePath(cacheDir, "dockhand", style)
+		if err != nil {
+			t.Fatal(err)
+		}
+		icon, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read cached Dockhand %s icon: %v", style, err)
+		}
+		if !bytes.Contains(icon, []byte("dashboard icon")) {
+			t.Errorf("Dockhand %s icon did not come from the fallback source: %q", style, icon)
+		}
+	}
+}
+
+func TestWidgetCustomIconUploadPrecedenceResetAndWidgetCleanup(t *testing.T) {
+	oldStore, oldWidgetIconDir := appStore, widgetIconDir
+	store, err := openStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	appStore = store
+	widgetIconDir = t.TempDir()
+	t.Cleanup(func() {
+		_ = store.db.Close()
+		appStore = oldStore
+		widgetIconDir = oldWidgetIconDir
+	})
+	widget := WidgetConfig{ID: "custom-icon-test", Type: "seerr", Name: "Requests"}
+	if err := appStore.Update(func(state *AppState) error {
+		return saveWidgetConfigs(state, []WidgetConfig{widget})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	upload := func(body string) *httptest.ResponseRecorder {
+		var requestBody bytes.Buffer
+		form := multipart.NewWriter(&requestBody)
+		file, err := form.CreateFormFile("file", "custom.svg")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(file, body); err != nil {
+			t.Fatal(err)
+		}
+		if err := form.Close(); err != nil {
+			t.Fatal(err)
+		}
+		request := httptest.NewRequest(http.MethodPost, "/api/widgets/"+widget.ID+"/icon", &requestBody)
+		request.Header.Set("Content-Type", form.FormDataContentType())
+		response := httptest.NewRecorder()
+		widgetIconHandler(response, request, widget.ID)
+		return response
+	}
+
+	customSVG := `<svg xmlns="http://www.w3.org/2000/svg"><style>.mark { fill: #f00; }</style><path class="mark" d="M0 0"/></svg>`
+	response := upload(customSVG)
+	if response.Code != http.StatusOK {
+		t.Fatalf("custom icon upload returned %d: %s", response.Code, response.Body.String())
+	}
+	var result struct {
+		CustomIcon string `json:"customIcon"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	if !validWidgetCustomIconName(result.CustomIcon) {
+		t.Fatalf("upload returned invalid custom icon filename %q", result.CustomIcon)
+	}
+	path, err := widgetCustomIconPath(result.CustomIcon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	savedSVG, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(savedSVG, []byte(customSVG)) {
+		t.Fatal("uploaded SVG was not preserved")
+	}
+
+	getResponse := httptest.NewRecorder()
+	widgetIconHandler(getResponse, httptest.NewRequest(http.MethodGet, "/api/widgets/"+widget.ID+"/icon", nil), widget.ID)
+	if getResponse.Code != http.StatusOK || !bytes.Equal(getResponse.Body.Bytes(), []byte(customSVG)) ||
+		getResponse.Header().Get("Content-Type") != "image/svg+xml" || getResponse.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("custom icon was not served first: status=%d headers=%v body=%q", getResponse.Code, getResponse.Header(), getResponse.Body.Bytes())
+	}
+
+	if response := upload(`<svg><script>alert(1)</script></svg>`); response.Code != http.StatusBadRequest {
+		t.Fatalf("unsafe SVG upload returned %d; want %d", response.Code, http.StatusBadRequest)
+	}
+
+	resetResponse := httptest.NewRecorder()
+	widgetIconHandler(resetResponse, httptest.NewRequest(http.MethodDelete, "/api/widgets/"+widget.ID+"/icon", nil), widget.ID)
+	if resetResponse.Code != http.StatusNoContent {
+		t.Fatalf("custom icon reset returned %d: %s", resetResponse.Code, resetResponse.Body.String())
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("reset did not remove the custom icon file: %v", err)
+	}
+
+	missingFilename := strings.Repeat("0", 24) + ".svg"
+	if _, err := setWidgetCustomIcon(widget.ID, missingFilename); err != nil {
+		t.Fatal(err)
+	}
+	missingIconResponse := httptest.NewRecorder()
+	widgetIconHandler(missingIconResponse, httptest.NewRequest(http.MethodGet, "/api/widgets/"+widget.ID+"/icon", nil), widget.ID)
+	if missingIconResponse.Code != http.StatusNotFound {
+		t.Fatalf("missing custom icon returned %d, want %d instead of the global icon", missingIconResponse.Code, http.StatusNotFound)
+	}
+	clearMissingIconResponse := httptest.NewRecorder()
+	widgetIconHandler(clearMissingIconResponse, httptest.NewRequest(http.MethodDelete, "/api/widgets/"+widget.ID+"/icon", nil), widget.ID)
+	if clearMissingIconResponse.Code != http.StatusNoContent {
+		t.Fatalf("clearing missing custom icon returned %d, want %d", clearMissingIconResponse.Code, http.StatusNoContent)
+	}
+
+	response = upload(customSVG)
+	if response.Code != http.StatusOK {
+		t.Fatalf("second custom icon upload returned %d: %s", response.Code, response.Body.String())
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
+		t.Fatal(err)
+	}
+	path, err = widgetCustomIconPath(result.CustomIcon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleteResponse := httptest.NewRecorder()
+	widgetHandler(deleteResponse, httptest.NewRequest(http.MethodDelete, "/api/widgets/"+widget.ID, nil))
+	if deleteResponse.Code != http.StatusNoContent {
+		t.Fatalf("widget deletion returned %d: %s", deleteResponse.Code, deleteResponse.Body.String())
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("widget deletion did not remove its custom icon file: %v", err)
+	}
+}
+
 func TestWidgetDataHandlerReturnsNAForUnavailableService(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
@@ -1720,7 +2038,7 @@ func TestWidgetDataHandlerReturnsNAForUnavailableService(t *testing.T) {
 	if err := json.Unmarshal(response.Body.Bytes(), &data); err != nil {
 		t.Fatal(err)
 	}
-	if data.Error != "" || len(data.Fields) != 2 {
+	if data.Error != "Offline service returned HTTP 503" || len(data.Fields) != 2 {
 		t.Fatalf("unexpected unavailable widget response: %#v", data)
 	}
 	for index, label := range []string{"Jobs", "Users"} {

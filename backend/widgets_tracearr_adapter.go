@@ -79,11 +79,10 @@ func fetchTracearrWidgetData(ctx context.Context, widget WidgetConfig) (WidgetDa
 			items = append(items, WidgetValue{Label: label, Value: title})
 		}
 	}
-	if widget.Options["view"] == "details" {
-		return WidgetData{Items: items}, nil
-	}
 	if widget.Options["view"] != "summary" && widget.Options["view"] != "both" {
-		return WidgetData{Items: items}, nil
+		return WidgetData{Items: items, Layout: "tracearr-streams"}, nil
 	}
-	return widgetDataFromRoot(rootData, widget.Fields, items), nil
+	data := widgetDataFromRoot(rootData, widget.Fields, items)
+	data.Layout = "tracearr-streams"
+	return data, nil
 }

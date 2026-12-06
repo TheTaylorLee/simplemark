@@ -13,6 +13,8 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
@@ -24,6 +26,8 @@ import (
 const widgetSettingsKey = "widget_configs"
 const maxWidgetConfigBytes = 1 << 20
 const maxWidgetResponseBytes = 2 << 20
+const maxArrLibraryResponseBytes = 32 << 20
+const maxBazarrWantedResponseBytes = 32 << 20
 
 var feedImagePattern = regexp.MustCompile(`(?i)<img[^>]+src=["']([^"']+)["']`)
 
@@ -57,18 +61,19 @@ type WidgetDefinition struct {
 }
 
 type WidgetConfig struct {
-	ID        string            `json:"id"`
-	Type      string            `json:"type"`
-	Name      string            `json:"name"`
-	Href      string            `json:"href,omitempty"`
-	Page      int               `json:"page"`
-	Side      string            `json:"side,omitempty"`
-	Width     int               `json:"width"`
-	Height    int               `json:"height"`
-	Fields    []WidgetField     `json:"fields"`
-	Options   map[string]string `json:"options"`
-	HasSecret bool              `json:"hasSecret,omitempty"`
-	SortOrder int               `json:"sortOrder"`
+	ID         string            `json:"id"`
+	Type       string            `json:"type"`
+	Name       string            `json:"name"`
+	Href       string            `json:"href,omitempty"`
+	Page       int               `json:"page"`
+	Side       string            `json:"side,omitempty"`
+	Width      int               `json:"width"`
+	Height     int               `json:"height"`
+	Fields     []WidgetField     `json:"fields"`
+	Options    map[string]string `json:"options"`
+	CustomIcon string            `json:"customIcon,omitempty"`
+	HasSecret  bool              `json:"hasSecret,omitempty"`
+	SortOrder  int               `json:"sortOrder"`
 }
 
 type WidgetData struct {
@@ -158,7 +163,7 @@ var widgetTypeNames = []widgetTypeName{
 	{"rutorrent", "ruTorrent", "Downloads"}, {"sabnzbd", "SABnzbd", "Downloads"}, {"scrutiny", "Scrutiny", "Storage"},
 	{"slskd", "Slskd", "Downloads"}, {"sonarr", "Sonarr", "Media"},
 	{"stash", "Stash", "Media"}, {"stocks", "Stocks", "Finance"}, {"swagdashboard", "SwagDashboard", "Network"},
-	{"syncthing-relay-server", "Syncthing Relay Server", "Storage"}, {"tailscale", "Tailscale", "Network"}, {"tandoor", "Tandoor", "Home"},
+	{"syncthing", "Syncthing", "Storage"}, {"syncthing-relay-server", "Syncthing Relay Server", "Storage"}, {"tailscale", "Tailscale", "Network"}, {"tandoor", "Tandoor", "Home"},
 	{"technitium", "Technitium DNS", "Network"}, {"tdarr", "TDarr", "Media"}, {"traefik", "Traefik", "Network"},
 	{"transmission", "Transmission", "Downloads"}, {"tracearr", "Tracearr", "Media"},
 	{"trilium", "Trilium", "General"}, {"truenas", "TrueNAS", "Storage"},
@@ -259,6 +264,14 @@ var widgetDefinitionByType = func() map[string]WidgetDefinition {
 		WidgetOption{Name: "key", Label: "API key (optional)", Type: "password", Secret: true},
 		WidgetOption{Name: "enable_leech_progress", Label: "Show leech progress", Type: "checkbox", Default: "false"},
 		WidgetOption{Name: "enable_leech_size", Label: "Show leech size", Type: "checkbox", Default: "false"})
+	for index := range qbittorrent.Options {
+		switch qbittorrent.Options[index].Name {
+		case "username":
+			qbittorrent.Options[index].Label = "Username (optional)"
+		case "password":
+			qbittorrent.Options[index].Label = "Password (optional)"
+		}
+	}
 	definitions["qbittorrent"] = qbittorrent
 	for _, entry := range []struct {
 		widgetType string
@@ -272,6 +285,7 @@ var widgetDefinitionByType = func() map[string]WidgetDefinition {
 		{widgetType: "sonarr", fields: []WidgetField{
 			{Label: "Series", Path: "library.total"},
 			{Label: "Monitored", Path: "library.monitored"},
+			{Label: "Wanted", Path: "library.wanted"},
 			{Label: "Queue", Path: "queue.total"},
 		}},
 		{widgetType: "radarr", fields: []WidgetField{
@@ -652,6 +666,10 @@ func normalizeStoredWidgetConfigs(state *AppState) error {
 			widgets[index].Fields = widgets[index].Fields[:4]
 			changed = true
 		}
+		if widgets[index].CustomIcon != "" && !validWidgetCustomIconName(widgets[index].CustomIcon) {
+			widgets[index].CustomIcon = ""
+			changed = true
+		}
 	}
 	if changed {
 		return saveWidgetConfigs(state, widgets)
@@ -734,6 +752,7 @@ func widgetConfigsHandler(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
+		input.CustomIcon = ""
 		if err := validateWidgetConfig(input); err != nil {
 			jsonOut(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
@@ -810,6 +829,7 @@ func widgetHandler(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 				input.ID = id
+				input.CustomIcon = previous.CustomIcon
 				preserveWidgetSecrets(&input, previous)
 				if err := validateWidgetConfig(input); err != nil {
 					validationErr = err
@@ -846,6 +866,7 @@ func widgetHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		jsonOut(w, http.StatusOK, output)
 	case http.MethodDelete:
+		var removedCustomIcon string
 		err := appStore.Update(func(state *AppState) error {
 			widgets, err := widgetConfigs(*state)
 			if err != nil {
@@ -861,6 +882,7 @@ func widgetHandler(w http.ResponseWriter, r *http.Request) {
 			if index < 0 {
 				return errors.New("widget not found")
 			}
+			removedCustomIcon = widgets[index].CustomIcon
 			widgets = append(widgets[:index], widgets[index+1:]...)
 			for i := range widgets {
 				widgets[i].SortOrder = i
@@ -875,6 +897,9 @@ func widgetHandler(w http.ResponseWriter, r *http.Request) {
 			jsonOut(w, status, map[string]string{"error": err.Error()})
 			return
 		}
+		if err := removeWidgetCustomIcon(removedCustomIcon); err != nil {
+			log.Printf("remove custom widget icon: %v", err)
+		}
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		jsonOut(w, http.StatusMethodNotAllowed, map[string]string{"error": "Method not allowed"})
@@ -882,10 +907,6 @@ func widgetHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func widgetIconHandler(w http.ResponseWriter, r *http.Request, id string) {
-	if r.Method != http.MethodGet {
-		jsonOut(w, http.StatusMethodNotAllowed, map[string]string{"error": "Method not allowed"})
-		return
-	}
 	widgets, err := widgetConfigs(appStore.Snapshot())
 	if err != nil {
 		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -895,22 +916,190 @@ func widgetIconHandler(w http.ResponseWriter, r *http.Request, id string) {
 		if widget.ID != id {
 			continue
 		}
-		settings := appStore.Snapshot().Settings
-		icon, fallback, err := readCachedWidgetIcon(widget.Type, settings["widget_icon_style"])
-		if err != nil {
-			jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Could not read the cached widget icon"})
-			return
+		switch r.Method {
+		case http.MethodGet:
+			if widget.CustomIcon != "" {
+				path, err := widgetCustomIconPath(widget.CustomIcon)
+				if err != nil {
+					jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Custom widget icon reference is invalid"})
+					return
+				}
+				icon, err := os.ReadFile(path)
+				if err == nil {
+					w.Header().Set("Content-Type", widgetCustomIconContentType(widget.CustomIcon))
+					w.Header().Set("X-Content-Type-Options", "nosniff")
+					w.Header().Set("Cache-Control", "no-store")
+					_, _ = w.Write(icon)
+					return
+				}
+				if !errors.Is(err, os.ErrNotExist) {
+					jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Could not read the custom widget icon"})
+					return
+				}
+				log.Printf("custom widget icon missing for widget %s", widget.ID)
+				jsonOut(w, http.StatusNotFound, map[string]string{"error": "Custom widget icon file not found"})
+				return
+			}
+			settings := appStore.Snapshot().Settings
+			icon, fallback, err := readCachedWidgetIcon(widget.Type, settings["widget_icon_style"])
+			if err != nil {
+				jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Could not read the cached widget icon"})
+				return
+			}
+			w.Header().Set("Content-Type", "image/svg+xml")
+			if fallback {
+				w.Header().Set("Cache-Control", "no-store")
+			} else {
+				w.Header().Set("Cache-Control", "public, max-age=3600")
+			}
+			_, _ = w.Write(icon)
+		case http.MethodPost:
+			uploadWidgetCustomIcon(w, r, widget)
+		case http.MethodDelete:
+			filename, err := setWidgetCustomIcon(widget.ID, "")
+			if err != nil {
+				status := http.StatusInternalServerError
+				if err.Error() == "widget not found" {
+					status = http.StatusNotFound
+				}
+				jsonOut(w, status, map[string]string{"error": err.Error()})
+				return
+			}
+			if err := removeWidgetCustomIcon(filename); err != nil {
+				log.Printf("remove custom widget icon: %v", err)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			jsonOut(w, http.StatusMethodNotAllowed, map[string]string{"error": "Method not allowed"})
 		}
-		w.Header().Set("Content-Type", "image/svg+xml")
-		if fallback {
-			w.Header().Set("Cache-Control", "no-store")
-		} else {
-			w.Header().Set("Cache-Control", "public, max-age=3600")
-		}
-		_, _ = w.Write(icon)
 		return
 	}
 	jsonOut(w, http.StatusNotFound, map[string]string{"error": "Widget not found"})
+}
+
+func uploadWidgetCustomIcon(w http.ResponseWriter, r *http.Request, widget WidgetConfig) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxWidgetCustomIconBytes+(1<<20))
+	file, _, err := r.FormFile("file")
+	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			jsonOut(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "Icon upload exceeds the 5 MB limit"})
+			return
+		}
+		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "No icon file was provided"})
+		return
+	}
+	defer file.Close()
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
+	body, err := io.ReadAll(io.LimitReader(file, maxWidgetCustomIconBytes+1))
+	if err != nil {
+		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Could not read the icon file"})
+		return
+	}
+	if len(body) > maxWidgetCustomIconBytes {
+		jsonOut(w, http.StatusRequestEntityTooLarge, map[string]string{"error": "Icon upload exceeds the 5 MB limit"})
+		return
+	}
+	extension, contentType, err := validateWidgetCustomIcon(body)
+	if err != nil {
+		jsonOut(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	fileID, err := newWidgetID()
+	if err != nil {
+		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Could not create a custom icon filename"})
+		return
+	}
+	filename := fileID + extension
+	path, err := widgetCustomIconPath(filename)
+	if err != nil {
+		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Could not create a custom icon path"})
+		return
+	}
+	customIconDir := filepath.Dir(path)
+	if err := os.MkdirAll(customIconDir, 0755); err != nil {
+		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Could not create the custom icon directory"})
+		return
+	}
+	temporary, err := os.CreateTemp(customIconDir, ".custom-widget-icon-*.tmp")
+	if err != nil {
+		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Could not save the icon file"})
+		return
+	}
+	temporaryPath := temporary.Name()
+	defer os.Remove(temporaryPath)
+	if _, err := temporary.Write(body); err != nil {
+		_ = temporary.Close()
+		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Could not save the icon file"})
+		return
+	}
+	if err := temporary.Chmod(0644); err != nil {
+		_ = temporary.Close()
+		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Could not set icon file permissions"})
+		return
+	}
+	if err := temporary.Close(); err != nil {
+		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Could not finish saving the icon file"})
+		return
+	}
+	if err := os.Rename(temporaryPath, path); err != nil {
+		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Could not store the icon file"})
+		return
+	}
+	oldFilename, err := setWidgetCustomIcon(widget.ID, filename)
+	if err != nil {
+		_ = os.Remove(path)
+		status := http.StatusInternalServerError
+		if err.Error() == "widget not found" {
+			status = http.StatusNotFound
+		}
+		jsonOut(w, status, map[string]string{"error": err.Error()})
+		return
+	}
+	if err := removeWidgetCustomIcon(oldFilename); err != nil {
+		log.Printf("remove replaced custom widget icon: %v", err)
+	}
+	jsonOut(w, http.StatusOK, map[string]string{"customIcon": filename, "contentType": contentType})
+}
+
+func setWidgetCustomIcon(widgetID, filename string) (string, error) {
+	if filename != "" && !validWidgetCustomIconName(filename) {
+		return "", errors.New("invalid custom widget icon filename")
+	}
+	var previous string
+	err := appStore.Update(func(state *AppState) error {
+		widgets, err := widgetConfigs(*state)
+		if err != nil {
+			return err
+		}
+		for index := range widgets {
+			if widgets[index].ID != widgetID {
+				continue
+			}
+			previous = widgets[index].CustomIcon
+			widgets[index].CustomIcon = filename
+			return saveWidgetConfigs(state, widgets)
+		}
+		return errors.New("widget not found")
+	})
+	return previous, err
+}
+
+func widgetCustomIconContentType(filename string) string {
+	switch filepath.Ext(filename) {
+	case ".svg":
+		return "image/svg+xml"
+	case ".png":
+		return "image/png"
+	case ".jpg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	default:
+		return "application/octet-stream"
+	}
 }
 
 func widgetSourceOptionName(widgetType string) string {
@@ -968,6 +1157,9 @@ func validateWidgetConfig(widget WidgetConfig) error {
 	}
 	if len(widget.Fields) > 4 {
 		return errors.New("A widget can display at most four fields")
+	}
+	if widget.CustomIcon != "" && !validWidgetCustomIconName(widget.CustomIcon) {
+		return errors.New("Custom widget icon reference is invalid")
 	}
 	if href := strings.TrimSpace(widget.Href); href != "" {
 		parsed, err := url.Parse(href)
@@ -1220,7 +1412,7 @@ func widgetDataHandler(w http.ResponseWriter, r *http.Request, id string) {
 		}
 		if err != nil {
 			log.Printf("widget data unavailable for %s (%s): %v", widget.Name, widget.ID, err)
-			jsonOut(w, http.StatusOK, unavailableWidgetData(widget))
+			jsonOut(w, http.StatusOK, unavailableWidgetData(widget, err))
 			return
 		}
 		jsonOut(w, http.StatusOK, data)
@@ -1667,12 +1859,12 @@ func calendarEventNumber(value any) int {
 	}
 }
 
-func unavailableWidgetData(widget WidgetConfig) WidgetData {
+func unavailableWidgetData(widget WidgetConfig, failure error) WidgetData {
 	fields := make([]WidgetValue, 0, len(widget.Fields))
 	for _, field := range widget.Fields {
 		fields = append(fields, WidgetValue{Label: field.Label, Value: "NA"})
 	}
-	return WidgetData{Fields: fields}
+	return WidgetData{Fields: fields, Error: failure.Error()}
 }
 
 func fetchWidgetData(r *http.Request, widget WidgetConfig) (WidgetData, error) {
@@ -1744,15 +1936,70 @@ func fetchWidgetResponse(ctx context.Context, widget WidgetConfig, endpoint stri
 	return fetchWidgetResponseWithAccept(ctx, widget, endpoint, "application/json")
 }
 
+func fetchBazarrWantedCount(ctx context.Context, endpoint, name string) (int, error) {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return 0, errors.New("Could not create Bazarr API request")
+	}
+	request.Header.Set("Accept", "application/json")
+	client := &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	response, err := client.Do(request)
+	if err != nil {
+		return 0, fmt.Errorf("Could not connect to %s", name)
+	}
+	defer response.Body.Close()
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		return 0, fmt.Errorf("%s returned HTTP %d", name, response.StatusCode)
+	}
+	limitedBody := &io.LimitedReader{R: response.Body, N: maxBazarrWantedResponseBytes + 1}
+	decoder := json.NewDecoder(limitedBody)
+	decoder.UseNumber()
+	var result struct {
+		Total json.Number `json:"total"`
+	}
+	if err := decoder.Decode(&result); err != nil {
+		if limitedBody.N == 0 {
+			return 0, errors.New("Bazarr wanted list response is too large")
+		}
+		return 0, errors.New("Bazarr wanted list response must be JSON")
+	}
+	if limitedBody.N == 0 {
+		return 0, errors.New("Bazarr wanted list response is too large")
+	}
+	total, err := result.Total.Int64()
+	if err != nil || total < 0 {
+		return 0, errors.New("Bazarr wanted list response has an invalid total")
+	}
+	return int(total), nil
+}
+
 func fetchWidgetResponseWithAccept(ctx context.Context, widget WidgetConfig, endpoint, accept string) ([]byte, error) {
 	body, _, err := fetchWidgetResponseWithHeaders(ctx, widget, endpoint, accept)
 	return body, err
 }
 
 func fetchWidgetResponseWithHeaders(ctx context.Context, widget WidgetConfig, endpoint, accept string) ([]byte, http.Header, error) {
+	response, err := performWidgetAPIRequest(ctx, widget, endpoint, accept)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer response.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxWidgetResponseBytes+1))
+	if err != nil {
+		return nil, nil, fmt.Errorf("Could not read a response from %s", widget.Name)
+	}
+	if len(body) > maxWidgetResponseBytes {
+		return nil, nil, errors.New("Widget API response is too large")
+	}
+	return body, response.Header.Clone(), nil
+}
+
+func performWidgetAPIRequest(ctx context.Context, widget WidgetConfig, endpoint, accept string) (*http.Response, error) {
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return nil, nil, errors.New("Could not create widget API request")
+		return nil, errors.New("Could not create widget API request")
 	}
 	request.Header.Set("Accept", accept)
 	if token := widget.Options["api_key"]; token != "" {
@@ -1775,20 +2022,75 @@ func fetchWidgetResponseWithHeaders(ctx context.Context, widget WidgetConfig, en
 	}}
 	response, err := client.Do(request)
 	if err != nil {
-		return nil, nil, fmt.Errorf("Could not connect to %s", widget.Name)
+		return nil, fmt.Errorf("Could not connect to %s", widget.Name)
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		_ = response.Body.Close()
+		if (response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden) && widget.Options["api_key"] != "" {
+			return nil, fmt.Errorf("%s rejected the API key (HTTP %d)", widget.Name, response.StatusCode)
+		}
+		return nil, fmt.Errorf("%s returned HTTP %d", widget.Name, response.StatusCode)
+	}
+	return response, nil
+}
+
+func fetchArrLibraryItems(ctx context.Context, widget WidgetConfig, endpoint string) ([]any, error) {
+	response, err := performWidgetAPIRequest(ctx, widget, endpoint, "application/json")
+	if err != nil {
+		return nil, err
 	}
 	defer response.Body.Close()
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return nil, nil, fmt.Errorf("%s returned HTTP %d", widget.Name, response.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(response.Body, maxWidgetResponseBytes+1))
+	limitedBody := &io.LimitedReader{R: response.Body, N: maxArrLibraryResponseBytes + 1}
+	decoder := json.NewDecoder(limitedBody)
+	token, err := decoder.Token()
 	if err != nil {
-		return nil, nil, fmt.Errorf("Could not read a response from %s", widget.Name)
+		if limitedBody.N == 0 {
+			return nil, fmt.Errorf("%s library response is too large", widget.Name)
+		}
+		return nil, fmt.Errorf("%s library response must be a JSON array", widget.Name)
 	}
-	if len(body) > maxWidgetResponseBytes {
-		return nil, nil, errors.New("Widget API response is too large")
+	if delimiter, ok := token.(json.Delim); !ok || delimiter != '[' {
+		return nil, fmt.Errorf("%s library response must be a JSON array", widget.Name)
 	}
-	return body, response.Header.Clone(), nil
+	items := make([]any, 0)
+	for decoder.More() {
+		var item struct {
+			Monitored   bool `json:"monitored"`
+			HasFile     bool `json:"hasFile"`
+			IsAvailable bool `json:"isAvailable"`
+			Statistics  struct {
+				EpisodeCount     int `json:"episodeCount"`
+				EpisodeFileCount int `json:"episodeFileCount"`
+			} `json:"statistics"`
+		}
+		if err := decoder.Decode(&item); err != nil {
+			if limitedBody.N == 0 {
+				return nil, fmt.Errorf("%s library response is too large", widget.Name)
+			}
+			return nil, fmt.Errorf("%s library response must be a JSON array", widget.Name)
+		}
+		items = append(items, map[string]any{
+			"monitored": item.Monitored, "hasFile": item.HasFile, "isAvailable": item.IsAvailable,
+			"statistics": map[string]any{
+				"episodeCount":     json.Number(strconv.Itoa(item.Statistics.EpisodeCount)),
+				"episodeFileCount": json.Number(strconv.Itoa(item.Statistics.EpisodeFileCount)),
+			},
+		})
+	}
+	if _, err := decoder.Token(); err != nil {
+		if limitedBody.N == 0 {
+			return nil, fmt.Errorf("%s library response is too large", widget.Name)
+		}
+		return nil, fmt.Errorf("%s library response must be a JSON array", widget.Name)
+	}
+	var trailing json.RawMessage
+	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
+		return nil, fmt.Errorf("%s library response must be a JSON array", widget.Name)
+	}
+	if limitedBody.N == 0 {
+		return nil, fmt.Errorf("%s library response is too large", widget.Name)
+	}
+	return items, nil
 }
 
 func optionString(widget WidgetConfig, name, fallback string) string {
@@ -2210,6 +2512,16 @@ func fetchNativeServiceWidgetData(ctx context.Context, widget WidgetConfig) (Wid
 				}
 			}
 		}
+		if widget.Type == "bazarr" {
+			count, err := fetchBazarrWantedCount(ctx, requestURL.String(), widget.Name)
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"total": json.Number(strconv.Itoa(count))}, nil
+		}
+		if (widget.Type == "sonarr" && path == "series") || (widget.Type == "radarr" && path == "movie") {
+			return fetchArrLibraryItems(ctx, requestWidget, requestURL.String())
+		}
 		body, err := fetchWidgetResponse(ctx, requestWidget, requestURL.String())
 		if err != nil {
 			return nil, err
@@ -2248,11 +2560,22 @@ func fetchNativeServiceWidgetData(ctx context.Context, widget WidgetConfig) (Wid
 				monitored++
 			}
 			switch widget.Type {
+			case "sonarr":
+				if object["monitored"] == true {
+					statistics, _ := object["statistics"].(map[string]any)
+					total, _ := statistics["episodeCount"].(json.Number)
+					files, _ := statistics["episodeFileCount"].(json.Number)
+					totalCount, _ := total.Int64()
+					fileCount, _ := files.Int64()
+					if totalCount > fileCount {
+						wanted += int(totalCount - fileCount)
+					}
+				}
 			case "radarr":
 				if object["hasFile"] == true {
 					have++
 				}
-				if object["monitored"] == true && object["hasFile"] != true {
+				if object["monitored"] == true && object["hasFile"] != true && object["isAvailable"] == true {
 					wanted++
 				}
 			case "readarr":
@@ -2991,15 +3314,16 @@ func fetchQBittorrentWidgetData(ctx context.Context, widget WidgetConfig) (Widge
 	}}
 	var sessionCookie *http.Cookie
 	apiKey := strings.TrimSpace(widget.Options["key"])
-	if apiKey == "" {
-		if widget.Options["username"] == "" || widget.Options["password"] == "" {
-			return WidgetData{}, errors.New("qBittorrent API key or username and password are required")
+	username, password := widget.Options["username"], widget.Options["password"]
+	if apiKey == "" && (username != "" || password != "") {
+		if username == "" || password == "" {
+			return WidgetData{}, errors.New("Both qBittorrent username and password are required for login")
 		}
 		loginURL := *apiRoot
 		loginURL.Path = strings.TrimRight(loginURL.Path, "/") + "/api/v2/auth/login"
 		form := url.Values{
-			"username": {widget.Options["username"]},
-			"password": {widget.Options["password"]},
+			"username": {username},
+			"password": {password},
 		}
 		loginRequest, err := http.NewRequestWithContext(ctx, http.MethodPost, loginURL.String(), strings.NewReader(form.Encode()))
 		if err != nil {

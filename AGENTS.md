@@ -67,6 +67,8 @@ Keep the frontend dependency-free and the runtime lightweight.
   with the API; resizing is available in the context menu and editor, not on
   card buttons. New widgets default to four by one, while Calendar defaults to
   four by three.
+- The Calendar widget must not render an icon or header text; do not re-add
+  the widget header (icon and title) to Calendar cards.
 - Calendar events come from Sonarr and Radarr widgets or URLs/API keys configured
   directly in the Calendar widget, with an optional iCalendar feed. Preserve
   monthly and agenda views, event limits, timezone and iCalendar display

@@ -46,6 +46,7 @@ function applySettings() {
   root.style.setProperty("--bookmark-text", settings.bookmark_text_color || "#ffffff");
   root.style.setProperty("--folder-text", settings.folder_text_color || "#ffffff");
   root.style.setProperty("--glass-blur", `${settings.glass_blur || 16}px`);
+  root.style.setProperty("--widget-font-size", `${settings.widget_font_size || 15}px`);
   root.style.setProperty("--glass", hexToRgba(settings.glass_color || "#1f2937", Number(settings.glass_opacity || 55) / 100));
   root.style.setProperty("--background-opacity", String(Number(settings.background_opacity ?? 100) / 100));
   root.style.setProperty("--wallpaper-brightness", String(Number(settings.wallpaper_brightness ?? 100) / 100));
@@ -218,6 +219,7 @@ function renderWidget(widget) {
   const card = document.createElement("article");
   card.className = `service-widget widget-width-${widget.width || 4} widget-height-${widget.height || 1}${settings.glass_enabled === "true" ? "" : " no-glass"}`;
   card.dataset.widgetId = widget.id;
+  card.dataset.widgetRows = String(widget.height || 1);
   card.draggable = true;
   const serviceURL = widgetServiceURL(widget);
   card.addEventListener("click", event => {
@@ -278,36 +280,35 @@ function renderWidget(widget) {
     document.querySelectorAll(".widget-drop-active, .widget-page-drop-target").forEach(element => element.classList.remove("widget-drop-active", "widget-page-drop-target"));
   });
 
-  if (widget.type !== "calendar") {
-    const header = document.createElement("header");
-    header.className = "service-widget-header";
-    const icon = document.createElement("span");
-    icon.className = "service-widget-icon";
-    icon.setAttribute("aria-hidden", "true");
-    icon.textContent = widget.name.trim().slice(0, 1).toUpperCase();
-    const serviceIcon = document.createElement("img");
-    serviceIcon.alt = "";
-    const iconURL = `/api/widgets/${encodeURIComponent(widget.id)}/icon?style=${encodeURIComponent(settings.widget_icon_style || "colored")}`;
-    serviceIcon.src = iconURL;
-    serviceIcon.onload = () => {
-      if (icon.isConnected) icon.replaceChildren(serviceIcon);
-    };
-    for (const [retry, delay] of [[1, 15000], [2, 60000]]) {
-      window.setTimeout(() => {
-        if (serviceIcon.isConnected) serviceIcon.src = `${iconURL}&retry=${retry}`;
-      }, delay);
-    }
-    const title = document.createElement("a");
-    title.className = "service-widget-title";
-    title.textContent = widget.name;
-    title.href = serviceURL || "#";
-    if (!serviceURL) title.addEventListener("click", event => event.preventDefault());
-    title.target = "_blank";
-    title.rel = "noopener noreferrer";
-    title.title = widget.name;
-    header.append(icon, title);
-    card.appendChild(header);
+  // Calendar widgets intentionally have no icon or header text.
+  const header = document.createElement("header");
+  header.className = "service-widget-header";
+  const icon = document.createElement("span");
+  icon.className = "service-widget-icon";
+  icon.setAttribute("aria-hidden", "true");
+  icon.textContent = widget.name.trim().slice(0, 1).toUpperCase();
+  const serviceIcon = document.createElement("img");
+  serviceIcon.alt = "";
+  const iconURL = `/api/widgets/${encodeURIComponent(widget.id)}/icon?style=${encodeURIComponent(settings.widget_icon_style || "colored")}&v=${encodeURIComponent(widget.customIcon || "global")}`;
+  serviceIcon.src = iconURL;
+  serviceIcon.onload = () => {
+    if (icon.isConnected) icon.replaceChildren(serviceIcon);
+  };
+  for (const [retry, delay] of [[1, 15000], [2, 60000]]) {
+    window.setTimeout(() => {
+      if (serviceIcon.isConnected) serviceIcon.src = `${iconURL}&retry=${retry}`;
+    }, delay);
   }
+  const title = document.createElement("a");
+  title.className = "service-widget-title";
+  title.textContent = widget.name;
+  title.href = serviceURL || "#";
+  if (!serviceURL) title.addEventListener("click", event => event.preventDefault());
+  title.target = "_blank";
+  title.rel = "noopener noreferrer";
+  title.title = widget.name;
+  header.append(icon, title);
+  if (widget.type !== "calendar") card.appendChild(header);
 
   const data = document.createElement("div");
   data.className = "service-widget-data";
@@ -442,10 +443,53 @@ async function loadWidgetData(widget, target) {
   }
 }
 
+const STREAM_STATE_ICONS = {
+  playing: "M8 5v14l11-7z",
+  paused: "M6 19h4V5H6v14zm8-14v14h4V5h-4z",
+  buffering: "M6 2v6h.01L6 8.01 10 12l-4 4 .01.01H6V22h12v-5.99h-.01L18 16l-4-4 4-3.99-.01-.01H18V2H6zm10 14.5V20H8v-3.5l4-4 4 4z",
+};
+
+function streamStateIcon(state) {
+  const key = String(state || "").toLowerCase();
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("class", "stream-state-icon");
+  svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", state || "Playing");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", STREAM_STATE_ICONS[key] || STREAM_STATE_ICONS.playing);
+  svg.appendChild(path);
+  return svg;
+}
+
+// Card heights in px for 1-3 rows; mirrors the .widget-height-N rules in app.css.
+const WIDGET_ROW_HEIGHTS = [110, 228, 346];
+
+function fitStreamWidgetHeight(card, data) {
+  if (!card) return;
+  const baseRows = Number(card.dataset.widgetRows) || 1;
+  let rows = baseRows;
+  const streams = data.layout === "tracearr-streams" && !data.error ? (data.items || []).length : 0;
+  if (streams) {
+    const needed = 46 + streams * 26 + ((data.fields || []).length ? 40 : 0);
+    rows = WIDGET_ROW_HEIGHTS.findIndex(height => height >= needed) + 1 || 3;
+    rows = Math.max(baseRows, rows);
+  }
+  for (let value = 1; value <= 3; value += 1) card.classList.toggle(`widget-height-${value}`, value === rows);
+}
+
 function renderWidgetValues(target, data) {
   target.replaceChildren();
+  if (target.dataset.widgetType === "tracearr") fitStreamWidgetHeight(target.closest(".service-widget"), data);
   target.closest(".service-widget")?.classList.toggle("widget-expanded-stream", data.layout === "expanded-stream");
   target.classList.toggle("widget-fields-centered", !(data.items || []).length && !data.embedUrl);
+  if (data.error) {
+    const message = document.createElement("p");
+    message.className = "widget-error";
+    message.textContent = data.error;
+    target.appendChild(message);
+    return;
+  }
   if (target.dataset.widgetType === "calendar") {
     renderCalendarWidget(target, data);
     return;
@@ -497,6 +541,16 @@ function renderWidgetValues(target, data) {
     }
     if (data.layout === "expanded-stream" && (data.items || []).length === 1) {
       row.classList.add("expanded-stream-item");
+    }
+    if (data.layout === "tracearr-streams") {
+      row.classList.add("tracearr-stream-item");
+      const name = document.createElement("span");
+      name.className = "tracearr-stream-title";
+      name.textContent = item.value;
+      name.title = item.value;
+      row.append(streamStateIcon(item.label), name);
+      target.appendChild(row);
+      continue;
     }
     if (item.imageUrl) {
       const image = document.createElement("img");
@@ -1345,10 +1399,12 @@ async function openSettings() {
   $("#folder-text-color").value = settings.folder_text_color || "#ffffff";
   $("#widget-page-count").value = settings.widget_pages || "0";
   $("#widget-icon-style").value = settings.widget_icon_style || "colored";
+  $("#widget-font-size").value = settings.widget_font_size || "15";
   $("#background-opacity-value").textContent = `${$("#background-opacity").value}%`;
   $("#wallpaper-brightness-value").textContent = `${$("#wallpaper-brightness").value}%`;
   $("#glass-blur-value").textContent = `${$("#glass-blur").value}px`;
   $("#glass-opacity-value").textContent = `${$("#glass-opacity").value}%`;
+  $("#widget-font-size-value").textContent = `${$("#widget-font-size").value}px`;
   await renderBackgrounds();
   renderSearchSites();
   renderWidgetTypeOptions();
@@ -1474,6 +1530,16 @@ function renderWidgetTypeOptions() {
   if ([...select.options].some(option => option.value === selected)) select.value = selected;
 }
 
+async function uploadWidgetIcon(widgetId, file) {
+  const form = new FormData();
+  form.append("file", file);
+  return api(`/api/widgets/${encodeURIComponent(widgetId)}/icon`, {method:"POST", body:form});
+}
+
+async function resetWidgetIcon(widgetId) {
+  return api(`/api/widgets/${encodeURIComponent(widgetId)}/icon`, {method:"DELETE"});
+}
+
 function renderWidgetSettingsList() {
   const list = $("#widget-settings-list");
   list.replaceChildren();
@@ -1490,6 +1556,47 @@ function renderWidgetSettingsList() {
     const label = document.createElement("span");
     const definition = widgetCatalog.find(item => item.type === widget.type);
     label.textContent = `${widget.name} · ${definition?.name || widget.type} · Page ${widget.page}`;
+    const actions = document.createElement("div");
+    actions.className = "widget-setting-actions";
+    const iconInput = document.createElement("input");
+    iconInput.type = "file";
+    iconInput.accept = ".svg,image/png,image/jpeg,image/gif";
+    iconInput.hidden = true;
+    const uploadIcon = document.createElement("button");
+    uploadIcon.type = "button";
+    uploadIcon.textContent = widget.customIcon ? "Replace icon" : "Upload icon";
+    uploadIcon.title = `Upload an icon for ${widget.name}`;
+    uploadIcon.onclick = () => iconInput.click();
+    iconInput.onchange = async () => {
+      const file = iconInput.files?.[0];
+      if (!file) return;
+      try {
+        await uploadWidgetIcon(widget.id, file);
+        await load();
+        renderWidgetSettingsList();
+      } catch (error) {
+        alert(error.message);
+      } finally {
+        iconInput.value = "";
+      }
+    };
+    actions.append(uploadIcon, iconInput);
+    if (widget.customIcon) {
+      const resetIcon = document.createElement("button");
+      resetIcon.type = "button";
+      resetIcon.textContent = "Reset icon";
+      resetIcon.title = `Use the cached service icon for ${widget.name}`;
+      resetIcon.onclick = async () => {
+        try {
+          await resetWidgetIcon(widget.id);
+          await load();
+          renderWidgetSettingsList();
+        } catch (error) {
+          alert(error.message);
+        }
+      };
+      actions.appendChild(resetIcon);
+    }
     const edit = document.createElement("button");
     edit.type = "button";
     edit.textContent = "Edit";
@@ -1508,7 +1615,8 @@ function renderWidgetSettingsList() {
         alert(error.message);
       }
     };
-    row.append(label, edit, remove);
+    actions.append(edit, remove);
+    row.append(label, actions);
     list.appendChild(row);
   }
 }
@@ -1518,16 +1626,21 @@ function addWidgetFormControl(parent, option, value = "") {
   label.dataset.widgetOption = option.name;
   const savedValue = value === "" ? option.default || "" : value;
   const isCheckbox = option.type === "checkbox";
+  const isPeekable = option.type === "password" || option.secret;
   if (isCheckbox) {
     label.className = "widget-option-checkbox";
   } else {
     label.textContent = option.label;
   }
   const input = document.createElement(
-    option.type === "select" ? "select" :
+    isPeekable ? "input" : option.type === "select" ? "select" :
       option.type === "textarea" ? "textarea" : "input",
   );
   input.name = option.name;
+  if (isPeekable) {
+    input.id = `widget-password-${option.name}`;
+    input.type = "password";
+  }
   if (isCheckbox) {
     input.type = "checkbox";
     input.checked = savedValue === "true";
@@ -1542,7 +1655,7 @@ function addWidgetFormControl(parent, option, value = "") {
     input.value = savedValue || option.choices?.[0] || "";
     label.appendChild(input);
   } else {
-    if (option.type !== "textarea") input.type = option.type === "password" ? "password" : option.type;
+    if (option.type !== "textarea" && !isPeekable) input.type = option.type;
     input.value = savedValue;
     input.autocomplete = option.secret ? "new-password" : "off";
     if (option.placeholder) input.placeholder = option.placeholder;
@@ -1551,7 +1664,23 @@ function addWidgetFormControl(parent, option, value = "") {
       if (option.max !== undefined) input.max = String(option.max);
       if (option.step !== undefined) input.step = String(option.step);
     }
-    label.appendChild(input);
+    if (isPeekable) {
+      const wrapper = document.createElement("span");
+      wrapper.className = "password-input-wrap";
+      const peek = document.createElement("button");
+      peek.type = "button";
+      peek.className = "password-peek";
+      peek.dataset.passwordPeekFor = input.id;
+      peek.dataset.passwordLabel = option.label;
+      peek.textContent = "Show";
+      peek.setAttribute("aria-label", `Show ${option.label}`);
+      peek.setAttribute("aria-pressed", "false");
+      peek.title = `Show ${option.label}`;
+      wrapper.append(input, peek);
+      label.appendChild(wrapper);
+    } else {
+      label.appendChild(input);
+    }
   }
   if (option.required && !(option.secret && editingWidgetId)) input.required = true;
   if (option.secret && editingWidgetId) {
@@ -1560,9 +1689,63 @@ function addWidgetFormControl(parent, option, value = "") {
   parent.appendChild(label);
 }
 
+function createFieldDragHandle() {
+  const handle = document.createElement("span");
+  handle.className = "field-drag-handle";
+  handle.title = "Drag to reorder";
+  handle.setAttribute("aria-label", "Drag to reorder");
+  handle.addEventListener("click", event => event.preventDefault());
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", "M11 18c0 1.1-.9 2-2 2s-2-.9-2-2 .9-2 2-2 2 .9 2 2zm-2-8c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0-6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm6 4c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z");
+  svg.appendChild(path);
+  handle.appendChild(svg);
+  return handle;
+}
+
+// Rows become draggable only while the handle is pressed, so text inputs stay usable.
+function makeFieldRowSortable(list, row, handle) {
+  handle.addEventListener("pointerdown", () => { row.draggable = true; });
+  row.addEventListener("dragstart", event => {
+    if (!row.draggable) return;
+    event.stopPropagation();
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", "");
+    row.classList.add("field-dragging");
+    list.fieldDragRow = row;
+  });
+  row.addEventListener("dragend", () => {
+    row.draggable = false;
+    row.classList.remove("field-dragging");
+    list.fieldDragRow = null;
+    for (const item of list.children) item.classList.remove("field-drop-before", "field-drop-after");
+  });
+  row.addEventListener("dragover", event => {
+    const dragged = list.fieldDragRow;
+    if (!dragged || dragged === row) return;
+    event.preventDefault();
+    const bounds = row.getBoundingClientRect();
+    const before = event.clientY < bounds.top + bounds.height / 2;
+    row.classList.toggle("field-drop-before", before);
+    row.classList.toggle("field-drop-after", !before);
+  });
+  row.addEventListener("dragleave", () => row.classList.remove("field-drop-before", "field-drop-after"));
+  row.addEventListener("drop", event => {
+    const dragged = list.fieldDragRow;
+    if (!dragged || dragged === row) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const before = row.classList.contains("field-drop-before");
+    row.classList.remove("field-drop-before", "field-drop-after");
+    list.insertBefore(dragged, before ? row : row.nextSibling);
+  });
+}
+
 function addWidgetFieldOptions(section, definition, widget) {
   const heading = document.createElement("h3");
-  heading.textContent = "Displayed fields (choose up to 4)";
+  heading.textContent = "Displayed fields (choose up to 4, drag to reorder)";
   const help = document.createElement("p");
   help.className = "settings-help";
   help.textContent = definition.fieldHelp || "Choose which values appear on this widget.";
@@ -1606,7 +1789,8 @@ function addWidgetFieldOptions(section, definition, widget) {
         row.remove();
         add.disabled = list.children.length >= 4;
       };
-      controls.append(labelInput, pathInput, formatSelect, remove);
+      const handle = createFieldDragHandle();
+      controls.append(handle, labelInput, pathInput, formatSelect, remove);
       const advanced = document.createElement("details");
       advanced.className = "customapi-field-advanced";
       const summary = document.createElement("summary");
@@ -1617,6 +1801,7 @@ function addWidgetFieldOptions(section, definition, widget) {
       optionsInput.value = field?.options ? JSON.stringify(field.options) : "";
       advanced.append(summary, optionsInput);
       row.append(controls, advanced);
+      makeFieldRowSortable(list, row, handle);
       list.appendChild(row);
       add.disabled = list.children.length >= 4;
     };
@@ -1653,7 +1838,13 @@ function addWidgetFieldOptions(section, definition, widget) {
     const checkedCount = list.querySelectorAll("input:checked").length;
     for (const input of list.querySelectorAll("input")) input.disabled = !input.checked && checkedCount >= 4;
   };
-  for (const field of fields.values()) {
+  // Selected fields come first, in their saved order, so the list mirrors the widget.
+  const savedOrder = (widget ? widget.fields || [] : definition.defaultFields || []).slice(0, 4).map(field => field.path);
+  const orderedFields = [
+    ...savedOrder.filter(path => fields.has(path)).map(path => fields.get(path)),
+    ...[...fields.values()].filter(field => !savedOrder.includes(field.path)),
+  ];
+  for (const field of orderedFields) {
     const label = document.createElement("label");
     label.className = "widget-field-option";
     const checkbox = document.createElement("input");
@@ -1665,7 +1856,9 @@ function addWidgetFieldOptions(section, definition, widget) {
     checkbox.addEventListener("change", updateAvailability);
     const text = document.createElement("span");
     text.textContent = field.label;
-    label.append(checkbox, text);
+    const handle = createFieldDragHandle();
+    label.append(handle, checkbox, text);
+    makeFieldRowSortable(list, label, handle);
     list.appendChild(label);
   }
   updateAvailability();
@@ -1745,10 +1938,49 @@ function openWidgetDialog(type, widget = null, page = pendingWidgetPage) {
   }
   formFields.appendChild(layout);
 
+  const iconSection = document.createElement("section");
+  const iconHeading = document.createElement("h3");
+  iconHeading.textContent = "Custom icon";
+  const iconHelp = document.createElement("p");
+  iconHelp.className = "settings-help";
+  iconHelp.textContent = "Upload an SVG, PNG, JPEG, or GIF. If no custom icon is set, the global widget icon is used.";
+  const iconLabel = document.createElement("label");
+  iconLabel.textContent = widget?.customIcon ? "Replace custom widget icon" : "Upload custom widget icon";
+  const iconInput = document.createElement("input");
+  iconInput.name = "widget-custom-icon";
+  iconInput.type = "file";
+  iconInput.accept = ".svg,image/png,image/jpeg,image/gif";
+  iconLabel.appendChild(iconInput);
+  iconSection.append(iconHeading, iconHelp, iconLabel);
+  if (widget?.customIcon) {
+    const removeLabel = document.createElement("label");
+    removeLabel.className = "widget-option-checkbox";
+    const removeInput = document.createElement("input");
+    removeInput.name = "widget-remove-icon";
+    removeInput.type = "checkbox";
+    const removeText = document.createElement("span");
+    removeText.textContent = "Remove custom icon and use the global widget icon";
+    removeLabel.append(removeInput, removeText);
+    removeInput.addEventListener("change", () => {
+      if (removeInput.checked) iconInput.value = "";
+    });
+    iconInput.addEventListener("change", () => {
+      if (iconInput.files?.length) removeInput.checked = false;
+    });
+    iconSection.appendChild(removeLabel);
+  }
+  if (type !== "calendar") formFields.appendChild(iconSection);
+
   if (type === "calendar") {
     const help = document.createElement("p");
     help.className = "settings-help";
     help.textContent = definition.fieldHelp;
+    formFields.appendChild(help);
+  } else if (type === "qbittorrent") {
+    const help = document.createElement("p");
+    help.className = "settings-help";
+    help.textContent = "Authentication is optional. Leave the credentials blank for an unauthenticated API, " +
+      "or provide both username and password. An API key can be used instead.";
     formFields.appendChild(help);
   }
 
@@ -1887,28 +2119,51 @@ $("#widget-form").onsubmit = async event => {
     fields,
     options,
   };
+  const customIconFile = form.elements.namedItem("widget-custom-icon")?.files?.[0];
+  const removeCustomIcon = Boolean(form.elements.namedItem("widget-remove-icon")?.checked);
+  let saved;
   try {
     if (editingWidgetId) {
       const existing = widgets.find(widget => widget.id === editingWidgetId);
       invalidateWidgetCache(existing);
-      await api(`/api/widgets/${encodeURIComponent(editingWidgetId)}`, {
+      saved = await api(`/api/widgets/${encodeURIComponent(editingWidgetId)}`, {
         method: "PUT", headers: {"Content-Type":"application/json"}, body: JSON.stringify(widget),
       });
     } else {
-      const saved = await api("/api/widgets", {
+      saved = await api("/api/widgets", {
         method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(widget),
       });
       invalidateWidgetCache(saved);
     }
-    $("#widget-dialog").close();
-    editingWidgetId = null;
-    editingWidgetType = "";
-    pendingWidgetPage = Number(widget.page);
-    pendingWidgetSide = widget.side || "";
+  } catch (error) {
+    alert(error.message);
+    return;
+  }
+  editingWidgetId = saved.id;
+  try {
+    if (customIconFile) await uploadWidgetIcon(saved.id, customIconFile);
+    else if (removeCustomIcon) await resetWidgetIcon(saved.id);
+  } catch (error) {
+    try {
+      await load();
+      renderWidgetSettingsList();
+    } catch (refreshError) {
+      alert(`Widget settings were saved, but the widget list could not be refreshed: ${refreshError.message}`);
+      return;
+    }
+    alert(`Widget settings were saved, but the custom icon could not be updated: ${error.message}`);
+    return;
+  }
+  $("#widget-dialog").close();
+  editingWidgetId = null;
+  editingWidgetType = "";
+  pendingWidgetPage = Number(widget.page);
+  pendingWidgetSide = widget.side || "";
+  try {
     await load();
     renderWidgetSettingsList();
   } catch (error) {
-    alert(error.message);
+    alert(`Widget settings were saved, but the dashboard could not be refreshed: ${error.message}`);
   }
 };
 
@@ -1919,12 +2174,13 @@ $("#add-search-site").addEventListener("click", () => {
   inputs[0]?.focus();
 });
 
-["background-opacity","wallpaper-brightness","glass-blur","glass-opacity"].forEach(id => {
+["background-opacity","wallpaper-brightness","glass-blur","glass-opacity","widget-font-size"].forEach(id => {
   $(`#${id}`).addEventListener("input", () => {
     if (id === "background-opacity") $("#background-opacity-value").textContent = `${$(`#${id}`).value}%`;
     if (id === "wallpaper-brightness") $("#wallpaper-brightness-value").textContent = `${$(`#${id}`).value}%`;
     if (id === "glass-blur") $("#glass-blur-value").textContent = `${$(`#${id}`).value}px`;
     if (id === "glass-opacity") $("#glass-opacity-value").textContent = `${$(`#${id}`).value}%`;
+    if (id === "widget-font-size") $("#widget-font-size-value").textContent = `${$(`#${id}`).value}px`;
   });
 });
 
@@ -2027,6 +2283,7 @@ async function saveSettings(closeAfterSave) {
     web_icon: settings.web_icon || "",
     widget_pages: $("#widget-page-count").value,
     widget_icon_style: $("#widget-icon-style").value,
+    widget_font_size: $("#widget-font-size").value,
   };
   try {
     settings = await api("/api/settings", { method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload) });

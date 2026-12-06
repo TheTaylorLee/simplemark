@@ -5,8 +5,13 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"net/http"
 	"net/url"
@@ -22,10 +27,13 @@ import (
 var defaultWidgetIcon []byte
 
 const (
-	widgetIconTreeURL    = "https://api.github.com/repos/TheTaylorLee/selfhost-icons/git/trees/main?recursive=1"
-	widgetIconRawBaseURL = "https://raw.githubusercontent.com/TheTaylorLee/selfhost-icons/main/"
-	maxWidgetIconTree    = 16 << 20
-	maxWidgetIconSVG     = 512 << 10
+	widgetIconTreeURL            = "https://api.github.com/repos/TheTaylorLee/selfhost-icons/git/trees/main?recursive=1"
+	widgetIconRawBaseURL         = "https://raw.githubusercontent.com/TheTaylorLee/selfhost-icons/main/"
+	widgetFallbackIconTreeURL    = "https://api.github.com/repos/TheTaylorLee/dashboard-icons/git/trees/main?recursive=1"
+	widgetFallbackIconRawBaseURL = "https://raw.githubusercontent.com/TheTaylorLee/dashboard-icons/main/"
+	maxWidgetIconTree            = 16 << 20
+	maxWidgetIconSVG             = 512 << 10
+	maxWidgetCustomIconBytes     = 5 << 20
 )
 
 type widgetIconTree struct {
@@ -61,12 +69,25 @@ var widgetIconAliases = map[string][]string{
 	"truenas":                {"truenas-scale", "truenas-core"},
 	"unifi-controller":       {"ubiquiti-unifi"},
 	"whatsupdocker":          {"whats-up-docker"},
+	"dockhand":               {"dockhand-svg"},
 }
 
 func syncWidgetIcons(ctx context.Context, cacheDir string) error {
 	transport := &http.Transport{MaxIdleConns: 16, MaxIdleConnsPerHost: 12, IdleConnTimeout: 30 * time.Second}
 	client := &http.Client{Transport: transport, Timeout: 15 * time.Second}
-	return syncWidgetIconsFrom(ctx, cacheDir, widgetIconTreeURL, widgetIconRawBaseURL, client, widgetIconDefinitions())
+	return syncWidgetIconsWithFallbackFrom(ctx, cacheDir, widgetIconTreeURL, widgetIconRawBaseURL, widgetFallbackIconTreeURL, widgetFallbackIconRawBaseURL, client, widgetIconDefinitions())
+}
+
+func syncWidgetIconsWithFallbackFrom(ctx context.Context, cacheDir, primaryTreeURL, primaryRawBaseURL, fallbackTreeURL, fallbackRawBaseURL string, client *http.Client, definitions []WidgetDefinition) error {
+	primaryErr := syncWidgetIconsFrom(ctx, cacheDir, primaryTreeURL, primaryRawBaseURL, client, definitions)
+	fallbackErr := syncWidgetIconsFrom(ctx, cacheDir, fallbackTreeURL, fallbackRawBaseURL, client, definitions)
+	if primaryErr != nil && fallbackErr != nil {
+		return errors.Join(primaryErr, fallbackErr)
+	}
+	if primaryErr == nil {
+		return fallbackErr
+	}
+	return nil
 }
 
 func widgetIconDefinitions() []WidgetDefinition {
@@ -332,4 +353,133 @@ func readCachedWidgetIcon(widgetType, style string) ([]byte, bool, error) {
 		}
 	}
 	return defaultWidgetIcon, true, nil
+}
+
+func validWidgetCustomIconName(filename string) bool {
+	extension := filepath.Ext(filename)
+	id := strings.TrimSuffix(filename, extension)
+	if len(id) != 24 {
+		return false
+	}
+	for _, character := range id {
+		if (character < '0' || character > '9') && (character < 'a' || character > 'f') {
+			return false
+		}
+	}
+	return extension == ".svg" || extension == ".png" || extension == ".jpg" || extension == ".gif"
+}
+
+func widgetCustomIconPath(filename string) (string, error) {
+	if !validWidgetCustomIconName(filename) {
+		return "", errors.New("invalid custom widget icon filename")
+	}
+	if widgetIconDir == "" {
+		return "", errors.New("widget icon directory is not configured")
+	}
+	return filepath.Join(widgetIconDir, "custom", filename), nil
+}
+
+func removeWidgetCustomIcon(filename string) error {
+	if filename == "" {
+		return nil
+	}
+	path, err := widgetCustomIconPath(filename)
+	if err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func validateWidgetCustomIcon(body []byte) (string, string, error) {
+	if len(body) == 0 || len(body) > maxWidgetCustomIconBytes {
+		return "", "", errors.New("Icon must be a non-empty image no larger than 5 MB")
+	}
+	if bytes.Contains(bytes.ToLower(body), []byte("<svg")) {
+		if err := validateWidgetCustomSVG(body); err != nil {
+			return "", "", err
+		}
+		return ".svg", "image/svg+xml", nil
+	}
+	config, format, err := image.DecodeConfig(bytes.NewReader(body))
+	if err != nil {
+		return "", "", errors.New("Icon must be a valid SVG, PNG, JPEG, or GIF image")
+	}
+	if config.Width < 1 || config.Height < 1 || config.Width > 8192 || config.Height > 8192 || int64(config.Width)*int64(config.Height) > 32*1024*1024 {
+		return "", "", errors.New("Icon image dimensions are too large")
+	}
+	switch format {
+	case "png":
+		return ".png", "image/png", nil
+	case "jpeg":
+		return ".jpg", "image/jpeg", nil
+	case "gif":
+		return ".gif", "image/gif", nil
+	default:
+		return "", "", errors.New("Icon must be a valid SVG, PNG, JPEG, or GIF image")
+	}
+}
+
+func validateWidgetCustomSVG(body []byte) error {
+	decoder := xml.NewDecoder(bytes.NewReader(body))
+	rootFound := false
+	inStyle := false
+	for {
+		token, err := decoder.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return errors.New("Icon SVG is not valid XML")
+		}
+		switch value := token.(type) {
+		case xml.StartElement:
+			name := strings.ToLower(value.Name.Local)
+			if !rootFound {
+				if name != "svg" {
+					return errors.New("Icon SVG must have an SVG root element")
+				}
+				rootFound = true
+			}
+			if name == "script" || name == "foreignobject" {
+				return errors.New("Icon SVG contains unsupported active content")
+			}
+			if name == "style" {
+				inStyle = true
+			}
+			for _, attribute := range value.Attr {
+				key := strings.ToLower(attribute.Name.Local)
+				content := strings.ToLower(strings.TrimSpace(attribute.Value))
+				if strings.HasPrefix(key, "on") || key == "base" || strings.Contains(content, "url(") {
+					return errors.New("Icon SVG contains unsupported active content")
+				}
+				if key == "href" && content != "" && !strings.HasPrefix(content, "#") {
+					return errors.New("Icon SVG cannot reference external resources")
+				}
+			}
+		case xml.EndElement:
+			if strings.EqualFold(value.Name.Local, "style") {
+				inStyle = false
+			}
+		case xml.CharData:
+			if inStyle {
+				content := strings.ToLower(string(value))
+				if strings.Contains(content, "url(") || strings.Contains(content, "@import") || strings.Contains(content, "expression(") || strings.Contains(content, "javascript:") {
+					return errors.New("Icon SVG contains unsupported active content")
+				}
+			}
+		case xml.Directive:
+			return errors.New("Icon SVG cannot contain document directives")
+		case xml.ProcInst:
+			if !strings.EqualFold(value.Target, "xml") {
+				return errors.New("Icon SVG cannot contain processing instructions")
+			}
+		}
+	}
+	if !rootFound {
+		return errors.New("Icon SVG is empty")
+	}
+	return nil
 }

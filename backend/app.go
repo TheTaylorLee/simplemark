@@ -93,7 +93,7 @@ func defaultState() AppState {
 			"glass_color": "#1f2937", "glass_opacity": "55", "bookmark_text_color": "#ffffff",
 			"folder_text_color": "#ffffff", "default_icon": "", "web_icon": "",
 			"home_url": hostURL, "show_home_button": "true", "search_sites": defaultSearchSites,
-			"widget_pages": "0", "widget_icon_style": "colored",
+			"widget_pages": "0", "widget_icon_style": "colored", "widget_font_size": "15",
 			"auth_enabled": "false", "auth_username": "", "auth_password_hash": "",
 		},
 	}
@@ -1338,13 +1338,21 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Widget icon style must be colored, light, or dark"})
 		return
 	}
+	if fontSize, exists := input["widget_font_size"]; exists {
+		size, err := strconv.Atoi(fontSize)
+		if err != nil || size < 13 || size > 18 {
+			jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Widget font size must be between 13 and 18"})
+			return
+		}
+		input["widget_font_size"] = strconv.Itoa(size)
+	}
 	allowed := map[string]bool{
 		"background": true, "background_mode": true, "background_color": true,
 		"background_opacity": true, "wallpaper_brightness": true, "glass_enabled": true, "glass_blur": true,
 		"glass_color": true, "glass_opacity": true, "bookmark_text_color": true,
 		"folder_text_color": true, "default_icon": true, "web_icon": true,
 		"home_url": true, "show_home_button": true, "search_sites": true, "widget_pages": true,
-		"widget_icon_style": true,
+		"widget_icon_style": true, "widget_font_size": true,
 	}
 	authChanged := false
 	err := appStore.Update(func(state *AppState) error {

@@ -46,6 +46,9 @@ func TestTracearrWidgetAdapterLoadsActiveStreamsAndSummaryWithoutBandwidth(t *te
 	if want := []WidgetValue{{Label: "playing", Value: "Example Show - The Finale"}}; !reflect.DeepEqual(data.Items, want) {
 		t.Fatalf("unexpected Tracearr streams: %#v", data.Items)
 	}
+	if data.Layout != "tracearr-streams" {
+		t.Fatalf("Tracearr layout = %q, want tracearr-streams", data.Layout)
+	}
 }
 
 func TestTracearrWidgetCatalogHasSecureOptionsAndNoBandwidthField(t *testing.T) {
