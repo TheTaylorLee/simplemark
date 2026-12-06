@@ -856,12 +856,17 @@ function calendarEventRow(event, dateText) {
     row.target = "_blank";
     row.rel = "noopener noreferrer";
   }
-  if (event.downloaded) {
+  if (event.downloaded || (event.source === "radarr" && event.releaseType)) {
     const downloaded = document.createElement("span");
     downloaded.className = "calendar-event-downloaded";
-    downloaded.setAttribute("role", "img");
-    downloaded.setAttribute("aria-label", "Downloaded");
-    downloaded.title = "Downloaded";
+    if (event.downloaded) {
+      downloaded.setAttribute("role", "img");
+      downloaded.setAttribute("aria-label", "Downloaded");
+      downloaded.title = "Downloaded";
+    } else {
+      downloaded.classList.add("calendar-event-downloaded-placeholder");
+      downloaded.setAttribute("aria-hidden", "true");
+    }
     row.appendChild(downloaded);
   }
   const date = document.createElement("time");
