@@ -98,7 +98,9 @@ Keep the frontend dependency-free and the runtime lightweight.
 - Calendar events come from Sonarr and Radarr widgets or URLs/API keys configured
   directly in the Calendar widget, with an optional iCalendar feed. Preserve
   monthly and agenda views, event limits, timezone and iCalendar display
-  options. Radarr rows identify the release type for the displayed date.
+  options. When event times are enabled, show only the time for today's timed
+  events; retain dates for all-day or untimed events. Radarr rows identify the
+  release type for the displayed date.
   Calendar event rows link to release pages using configured href
   base URLs and distinguish Sonarr from Radarr. Calendar requests must keep the
   usual timeout and response-size limits.
@@ -115,6 +117,7 @@ Keep the frontend dependency-free and the runtime lightweight.
   checkboxes capped at four, and drag/drop available over both cards and empty
   widget-grid space. Tracearr summaries must omit bandwidth metrics; stream
   rows show the viewer, server, and played percentage as a shaded background.
+  An empty Tracearr streams view displays no empty-state message.
 - Keep bookmark import/export in **Settings → General**, not in the page header.
 - The BadgerDB viewer/editor is a dedicated `/db` page linked from the bottom
   of **Settings → General**. Keep raw entry edits synchronized with the
@@ -139,6 +142,7 @@ Run focused checks after changing related code:
 ```sh
 go test ./...
 node --check backend/static/app.js
+node --test backend/app.test.js
 git diff --check
 docker build -t simplemark:test .
 docker run --rm --name simplemark-test \

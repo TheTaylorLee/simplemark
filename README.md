@@ -24,4 +24,4 @@ Simplemark organizes bookmarks and folders in a searchable tree served in a simp
 
 <br></br>
 
-  Check out the [Wiki](https://github.com/TheTaylorLee/simplemark/wiki) for more information and help.
+Check out the [Wiki](https://github.com/TheTaylorLee/simplemark/wiki) for more information and help.

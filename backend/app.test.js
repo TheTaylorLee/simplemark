@@ -1,0 +1,90 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+class Element {
+  constructor() {
+    this.children = [];
+    this.dataset = {};
+    this.style = { setProperty() {} };
+    this.classList = { add() {}, toggle() {} };
+    this.textContent = "";
+  }
+  appendChild(child) { this.children.push(child); return child; }
+  append(...children) { this.children.push(...children); }
+  replaceChildren() { this.children = []; this.textContent = ""; }
+  setAttribute() {}
+  closest() { return null; }
+  get childElementCount() { return this.children.length; }
+}
+
+function renderers() {
+  const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const start = source.indexOf("const STREAM_STATE_ICONS");
+  const end = source.indexOf("async function moveWidgetToPosition", start);
+  assert.ok(start >= 0 && end > start);
+  const now = "2026-12-05T12:30:00Z";
+  class FixedDate extends Date {
+    constructor(...args) { super(...(args.length ? args : [now])); }
+    static now() { return new Date(now).getTime(); }
+  }
+  const context = {
+    Date: FixedDate,
+    document: {
+      createElement: () => new Element(),
+      createElementNS: () => new Element(),
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end), context);
+  return context;
+}
+
+test("calendar shows only today's time in both views and keeps dates when no time is shown", () => {
+  const { renderCalendarWidget } = renderers();
+  const todayTime = "2026-12-05T13:15:00Z";
+  const items = [
+    {label: "20261206", time: todayTime, value: "Today"},
+    {label: "20261206", value: "All day"},
+    {label: "20261206", time: "invalid", value: "Invalid time"},
+    {label: "20261207", time: "2026-12-06T13:15:00Z", value: "Tomorrow"},
+  ];
+  const expectedTime = new Date(todayTime).toLocaleTimeString(undefined, {
+    hour: "numeric", minute: "2-digit", timeZone: "Pacific/Kiritimati",
+  });
+  const todayDate = new Date("2026-12-06T12:00:00Z").toLocaleDateString(undefined, {
+    month: "short", day: "numeric", timeZone: "UTC",
+  });
+  const tomorrowDate = new Date("2026-12-07T12:00:00Z").toLocaleDateString(undefined, {
+    month: "short", day: "numeric", timeZone: "UTC",
+  });
+  for (const calendarView of ["agenda", "monthly"]) {
+    const target = new Element();
+    target.dataset.displayedMonth = "2026-12";
+    renderCalendarWidget(target, {items, calendarView, showTime: true, timezone: "Pacific/Kiritimati"});
+    const rows = target.children.at(-1).children;
+    assert.deepEqual(rows.map(row => row.children[0].textContent), [expectedTime, todayDate, todayDate, tomorrowDate]);
+    const withoutTime = new Element();
+    withoutTime.dataset.displayedMonth = "2026-12";
+    renderCalendarWidget(withoutTime, {items, calendarView, showTime: false, timezone: "Pacific/Kiritimati"});
+    assert.equal(withoutTime.children.at(-1).children[0].children[0].textContent, todayDate);
+  }
+});
+
+test("Tracearr shows no empty-state text while preserving errors and summaries", () => {
+  const { renderWidgetValues } = renderers();
+  const target = new Element();
+  target.dataset.widgetType = "tracearr";
+  renderWidgetValues(target, {layout: "tracearr-streams"});
+  assert.equal(target.textContent, "");
+  assert.equal(target.childElementCount, 0);
+  renderWidgetValues(target, {layout: "tracearr-streams", error: "Connection failed"});
+  assert.equal(target.children[0].textContent, "Connection failed");
+  renderWidgetValues(target, {layout: "tracearr-streams", fields: [{label: "Streams", value: "0"}]});
+  assert.equal(target.children[0].children[1].textContent, "0");
+  target.dataset.widgetType = "other";
+  renderWidgetValues(target, {});
+  assert.equal(target.textContent, "No fields configured.");
+});

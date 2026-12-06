@@ -828,7 +828,9 @@ function renderWidgetValues(target, data) {
     }
     target.appendChild(value);
   }
-  if (!target.childElementCount) target.textContent = "No fields configured.";
+  if (!target.childElementCount && !(target.dataset.widgetType === "tracearr" && data.layout === "tracearr-streams")) {
+    target.textContent = "No fields configured.";
+  }
 }
 
 function widgetAdditionalColor(color) {
@@ -900,7 +902,16 @@ function renderCalendarWidget(target, data) {
   };
   const isToday = date => {
     const options = {year: "numeric", month: "2-digit", day: "2-digit"};
-    return formatDate(date, options) === formatDate(new Date(), options);
+    return date.toLocaleDateString(undefined, {...options, timeZone: "UTC"}) === formatDate(new Date(), options);
+  };
+  const eventDateText = event => {
+    const date = calendarEventDate(event.label);
+    if (!date) return "";
+    if (data.showTime && event.time && isToday(date)) {
+      const time = new Date(event.time);
+      if (!Number.isNaN(time.getTime())) return formatTime(time);
+    }
+    return date.toLocaleDateString(undefined, {month: "short", day: "numeric", timeZone: "UTC"});
   };
   if (data.calendarView === "agenda") {
     const header = document.createElement("div");
@@ -918,15 +929,7 @@ function renderCalendarWidget(target, data) {
     const eventList = document.createElement("div");
     eventList.className = "calendar-events";
     for (const event of items.slice(0, maxEvents)) {
-      const parsedDate = calendarEventDate(event.label);
-      let dateText = parsedDate ? formatDate(parsedDate, {month: "short", day: "numeric"}) : "";
-      if (data.showTime && event.time && parsedDate && isToday(parsedDate)) {
-        const time = new Date(event.time);
-        if (!Number.isNaN(time.getTime())) {
-          dateText += ` ${formatTime(time)}`;
-        }
-      }
-      eventList.appendChild(calendarEventRow(event, dateText));
+      eventList.appendChild(calendarEventRow(event, eventDateText(event)));
     }
     target.appendChild(eventList);
     return;
@@ -1016,15 +1019,7 @@ function renderCalendarWidget(target, data) {
   const eventList = document.createElement("div");
   eventList.className = "calendar-events";
   for (const event of monthEvents) {
-    const parsedDate = calendarEventDate(event.label);
-    let dateText = parsedDate ? formatDate(parsedDate, {month: "short", day: "numeric"}) : "";
-    if (data.showTime && event.time && parsedDate && isToday(parsedDate)) {
-      const time = new Date(event.time);
-      if (!Number.isNaN(time.getTime())) {
-        dateText += ` ${formatTime(time)}`;
-      }
-    }
-    eventList.appendChild(calendarEventRow(event, dateText));
+    eventList.appendChild(calendarEventRow(event, eventDateText(event)));
   }
   target.appendChild(eventList);
 }
