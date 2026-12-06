@@ -305,7 +305,13 @@ func main() {
 	iconDir = filepath.Join(dataDir, "icons")
 	searchIconDir = filepath.Join(dataDir, "search-icons")
 	widgetIconDir = filepath.Join(dataDir, "widget-icons")
-	for _, directory := range []string{dataDir, faviconDir, backgroundDir, iconDir, searchIconDir, widgetIconDir} {
+	if err := os.MkdirAll(dataDir, 0755); err != nil {
+		log.Fatal(err)
+	}
+	if err := checkInterruptedRestore(dataDir); err != nil {
+		log.Fatal(err)
+	}
+	for _, directory := range []string{faviconDir, backgroundDir, iconDir, searchIconDir, widgetIconDir} {
 		if err := os.MkdirAll(directory, 0755); err != nil {
 			log.Fatal(err)
 		}
@@ -321,6 +327,8 @@ func main() {
 	}
 	registerAuthResetSignal()
 	go func() {
+		backupMu.RLock()
+		defer backupMu.RUnlock()
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
 		if err := syncWidgetIcons(ctx, widgetIconDir); err != nil {
@@ -348,15 +356,20 @@ func main() {
 	mux.HandleFunc("/api/icons", iconUploadHandler)
 	mux.HandleFunc("/api/import", importHandler)
 	mux.HandleFunc("/api/export", exportHandler)
+	mux.HandleFunc("/api/backup", backupHandler)
 	mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.Dir("/app/static"))))
 	mux.Handle("/backgrounds/", http.StripPrefix("/backgrounds/", http.FileServer(http.Dir(backgroundDir))))
 	mux.Handle("/favicons/", http.StripPrefix("/favicons/", http.FileServer(http.Dir(faviconDir))))
 	mux.Handle("/icons/", http.StripPrefix("/icons/", http.FileServer(http.Dir(iconDir))))
 
-	go refreshMissingFavicons()
+	go func() {
+		backupMu.RLock()
+		defer backupMu.RUnlock()
+		refreshMissingFavicons()
+	}()
 	port := env("PORT", "8090")
 	log.Printf("Simplemark listening on http://0.0.0.0:%s", port)
-	log.Fatal(http.ListenAndServe("0.0.0.0:"+port, authenticationMiddleware(mux)))
+	log.Fatal(http.ListenAndServe("0.0.0.0:"+port, backupMiddleware(authenticationMiddleware(mux))))
 }
 
 func dbPageHandler(w http.ResponseWriter, r *http.Request) {
@@ -1704,7 +1717,13 @@ func importHandler(w http.ResponseWriter, r *http.Request) {
 	for _, id := range importedIDs {
 		node, exists := appStore.Node(id)
 		if exists {
-			go refreshFavicon(id, node.URL)
+			go func(id int64, rawURL string) {
+				backupMu.RLock()
+				defer backupMu.RUnlock()
+				if err := refreshFavicon(id, rawURL); err != nil {
+					log.Printf("favicon refresh failed for bookmark %d: %v", id, err)
+				}
+			}(id, node.URL)
 		}
 	}
 	jsonOut(w, http.StatusOK, map[string]int{"count": count})

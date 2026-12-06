@@ -67,6 +67,11 @@ Keep the frontend dependency-free and the runtime lightweight.
   with the API; resizing is available in the context menu and editor, not on
   card buttons. New widgets default to four by one, while Calendar defaults to
   four by three.
+- Shortcuts share widget storage, page/side placement, ordering, and custom icon
+  uploads, but use half-sized grid tracks in each dimension and default to
+  1x1, with sizes up to 8x6. Their required href supplies the cached favicon
+  unless a custom icon is set; a shortcut can optionally display its name beside
+  the icon and can be cloned from its context menu.
 - The Calendar widget must not render an icon or header text; do not re-add
   the widget header (icon and title) to Calendar cards.
 - Calendar events come from Sonarr and Radarr widgets or URLs/API keys configured
@@ -91,6 +96,12 @@ Keep the frontend dependency-free and the runtime lightweight.
 - The BadgerDB viewer/editor is a dedicated `/db` page linked from the bottom
   of **Settings → General**. Keep raw entry edits synchronized with the
   in-memory store and reject mutations that make application records unreadable.
+- Full ZIP backup and restore lives in `backend/backup.go` and **Settings →
+  General**. It includes all non-authentication database keys and data files;
+  restore replaces data while preserving the destination's `setting:auth_`
+  keys. Service credentials are included in plaintext. When adding persistent
+  data or changing authentication, encryption, or storage formats, update the
+  backup format, compatibility checks, documentation, and round-trip tests.
 
 ## Development and validation
 

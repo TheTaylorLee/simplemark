@@ -8,6 +8,7 @@ let editingNodeId = null;
 let editingKind = "bookmark";
 let editingWidgetId = null;
 let editingWidgetType = "";
+let cloningShortcut = null;
 let activeWidgetPage = 0;
 let pendingWidgetPage = 0;
 let pendingWidgetSide = "left";
@@ -18,13 +19,18 @@ let draggedWidgetId = null;
 
 const $ = (selector) => document.querySelector(selector);
 
-async function api(path, options = {}) {
+async function apiResponse(path, options = {}) {
   const response = await fetch(path, options);
   if (response.status === 401) {
     window.location.replace("/login");
     throw new Error("Please sign in again.");
   }
   if (!response.ok) throw new Error(await response.text());
+  return response;
+}
+
+async function api(path, options = {}) {
+  const response = await apiResponse(path, options);
   return response.status === 204 ? null : response.json();
 }
 
@@ -217,7 +223,8 @@ function widgetServiceURL(widget) {
 
 function renderWidget(widget) {
   const card = document.createElement("article");
-  card.className = `service-widget widget-width-${widget.width || 4} widget-height-${widget.height || 1}${settings.glass_enabled === "true" ? "" : " no-glass"}`;
+  const shortcut = widget.type === "shortcut";
+  card.className = `service-widget${shortcut ? " shortcut" : ""} widget-width-${widget.width || 4} widget-height-${widget.height || 1}${settings.glass_enabled === "true" ? "" : " no-glass"}`;
   card.dataset.widgetId = widget.id;
   card.dataset.widgetRows = String(widget.height || 1);
   card.draggable = true;
@@ -230,12 +237,15 @@ function renderWidget(widget) {
     event.preventDefault();
     event.stopPropagation();
     showWidgetContextMenu(event, [
-      {label: "Edit widget", run: () => openWidgetDialog(widget.type, widget)},
+      {label: shortcut ? "Edit shortcut" : "Edit widget", run: () => openWidgetDialog(widget.type, widget)},
+      ...(shortcut ? [{label: "Clone shortcut", run: () => openWidgetDialog(
+        widget.type, {...widget, side: card.parentElement?.dataset.widgetSide || widget.side}, widget.page, true,
+      )}] : []),
       ...(widget.width > 1 ? [{label: "Make narrower", run: () => resizeWidget(widget, widget.width - 1, widget.height)}] : []),
-      ...(widget.width < 4 ? [{label: "Make wider", run: () => resizeWidget(widget, widget.width + 1, widget.height)}] : []),
+      ...(widget.width < (shortcut ? 8 : 4) ? [{label: "Make wider", run: () => resizeWidget(widget, widget.width + 1, widget.height)}] : []),
       ...(widget.height > 1 ? [{label: "Make shorter", run: () => resizeWidget(widget, widget.width, widget.height - 1)}] : []),
-      ...(widget.height < 3 ? [{label: "Make taller", run: () => resizeWidget(widget, widget.width, widget.height + 1)}] : []),
-      {label: "Delete widget", run: async () => {
+      ...(widget.height < (shortcut ? 6 : 3) ? [{label: "Make taller", run: () => resizeWidget(widget, widget.width, widget.height + 1)}] : []),
+      {label: shortcut ? "Delete shortcut" : "Delete widget", run: async () => {
         if (!confirm(`Remove "${widget.name}"?`)) return;
         try {
           await api(`/api/widgets/${encodeURIComponent(widget.id)}`, {method: "DELETE"});
@@ -257,9 +267,7 @@ function renderWidget(widget) {
   card.addEventListener("dragover", event => {
     event.preventDefault();
     if (draggedWidgetId && draggedWidgetId !== widget.id) {
-      const bounds = card.getBoundingClientRect();
-      const before = event.clientY < bounds.top + bounds.height / 2 ||
-        (Math.abs(event.clientY - bounds.top - bounds.height / 2) < 12 && event.clientX < bounds.left + bounds.width / 2);
+      const before = widgetDropBefore(card, event);
       card.classList.toggle("widget-drop-before", before);
       card.classList.toggle("widget-drop-after", !before);
     }
@@ -272,13 +280,41 @@ function renderWidget(widget) {
     if (!draggedWidgetId || draggedWidgetId === widget.id) return;
     const column = card.parentElement;
     if (!column) return;
-    await moveWidgetToPosition(draggedWidgetId, widget.page, widgetInsertionIndex(column, event), column.dataset.widgetSide || "");
+    const cards = [...column.children].filter(element =>
+      element.classList.contains("service-widget") && element.dataset.widgetId !== draggedWidgetId);
+    const index = cards.indexOf(card) + (widgetDropBefore(card, event) ? 0 : 1);
+    await moveWidgetToPosition(draggedWidgetId, widget.page, index, column.dataset.widgetSide || "");
   });
   card.addEventListener("dragend", () => {
     draggedWidgetId = null;
     card.classList.remove("dragging", "widget-drop-before", "widget-drop-after");
     document.querySelectorAll(".widget-drop-active, .widget-page-drop-target").forEach(element => element.classList.remove("widget-drop-active", "widget-page-drop-target"));
   });
+
+  if (shortcut) {
+    const link = document.createElement("a");
+    link.className = "shortcut-link";
+    link.href = serviceURL;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.title = widget.name;
+    link.setAttribute("aria-label", widget.name);
+    link.draggable = false;
+    const image = document.createElement("img");
+    image.alt = "";
+    image.draggable = false;
+    image.src = `/api/widgets/${encodeURIComponent(widget.id)}/icon?v=${encodeURIComponent(widget.customIcon || widget.href)}`;
+    image.onerror = () => { image.onerror = null; image.src = settings.default_icon || BUILTIN_ICON_URL; };
+    link.appendChild(image);
+    if (widget.options?.show_text === "true") {
+      link.classList.add("shortcut-has-text");
+      const text = document.createElement("span");
+      text.textContent = widget.name;
+      link.appendChild(text);
+    }
+    card.appendChild(link);
+    return card;
+  }
 
   // Calendar widgets intentionally have no icon or header text.
   const header = document.createElement("header");
@@ -321,17 +357,28 @@ function renderWidget(widget) {
   return card;
 }
 
+function widgetDropBefore(card, event) {
+  const bounds = card.getBoundingClientRect();
+  const x = (event.clientX - bounds.left) / bounds.width - 0.5;
+  const y = (event.clientY - bounds.top) / bounds.height - 0.5;
+  return Math.abs(x) >= Math.abs(y) ? x < 0 : y < 0;
+}
+
 function widgetInsertionIndex(column, event) {
   const cards = [...column.children].filter(element =>
     element.classList.contains("service-widget") && element.dataset.widgetId !== draggedWidgetId);
+  let closest = -1;
+  let distance = Infinity;
   for (let index = 0; index < cards.length; index += 1) {
     const bounds = cards[index].getBoundingClientRect();
-    const centerY = bounds.top + bounds.height / 2;
-    const before = event.clientY < centerY ||
-      (Math.abs(event.clientY - centerY) < 12 && event.clientX < bounds.left + bounds.width / 2);
-    if (before) return index;
+    const dx = Math.max(bounds.left - event.clientX, 0, event.clientX - bounds.right);
+    const dy = Math.max(bounds.top - event.clientY, 0, event.clientY - bounds.bottom);
+    if (dx * dx + dy * dy < distance) {
+      distance = dx * dx + dy * dy;
+      closest = index;
+    }
   }
-  return cards.length;
+  return closest < 0 ? 0 : closest + (widgetDropBefore(cards[closest], event) ? 0 : 1);
 }
 
 function bindWidgetDropZone(column, page, side) {
@@ -1354,6 +1401,31 @@ $("#import-button").onclick = async () => {
 };
 $("#export-button").onclick = () => { location.href = "/api/export"; };
 
+$("#export-backup").onclick = () => {
+  if (confirm("The backup contains unencrypted service credentials. Store it securely. Continue?")) {
+    location.href = "/api/backup";
+  }
+};
+$("#restore-backup").onclick = async () => {
+  const file = $("#restore-backup-file").files[0];
+  if (!file) {
+    alert("Select a backup ZIP to restore.");
+    return;
+  }
+  if (!confirm("Replace all application data with this backup? The current website login will be kept. This cannot be undone.")) return;
+  const form = new FormData();
+  form.append("file", file);
+  const button = $("#restore-backup");
+  button.disabled = true;
+  try {
+    await api("/api/backup", { method: "POST", body: form });
+    location.reload();
+  } catch (error) {
+    alert(`Restore failed: ${error.message}`);
+    button.disabled = false;
+  }
+};
+
 $("#settings-button").onclick = async () => {
   await openSettings();
   $("#settings-dialog").showModal();
@@ -1522,6 +1594,7 @@ function renderWidgetTypeOptions() {
   select.replaceChildren();
   const definitions = [...widgetCatalog].sort((a, b) => a.name.localeCompare(b.name, undefined, {sensitivity: "base"}));
   for (const definition of definitions) {
+    if (definition.type === "shortcut") continue;
     const option = document.createElement("option");
     option.value = definition.type;
     option.textContent = definition.name;
@@ -1585,7 +1658,9 @@ function renderWidgetSettingsList() {
       const resetIcon = document.createElement("button");
       resetIcon.type = "button";
       resetIcon.textContent = "Reset icon";
-      resetIcon.title = `Use the cached service icon for ${widget.name}`;
+      resetIcon.title = widget.type === "shortcut"
+        ? `Use the site favicon for ${widget.name}`
+        : `Use the cached service icon for ${widget.name}`;
       resetIcon.onclick = async () => {
         try {
           await resetWidgetIcon(widget.id);
@@ -1871,33 +1946,42 @@ function openWidgetTypeDialog(page = activeWidgetPage, side = page === 0 ? "left
   $("#widget-type-dialog").showModal();
 }
 
-function openWidgetDialog(type, widget = null, page = pendingWidgetPage) {
+function openWidgetDialog(type, widget = null, page = pendingWidgetPage, clone = false) {
   const definition = widgetCatalog.find(item => item.type === type);
   if (!definition) {
     alert("That widget type is not available.");
     return;
   }
-  editingWidgetId = widget?.id || null;
+  cloningShortcut = clone ? widget : null;
+  editingWidgetId = clone ? null : widget?.id || null;
   editingWidgetType = type;
-  $("#widget-dialog-title").textContent = widget ? `Edit ${widget.name}` : `Add ${definition.name}`;
+  $("#widget-dialog-title").textContent = clone ? "Clone shortcut" : widget ? `Edit ${widget.name}` : `Add ${definition.name}`;
+  $("#widget-form button[type='submit']").textContent = type === "shortcut" ? "Save shortcut" : "Save widget";
   const formFields = $("#widget-form-fields");
   formFields.replaceChildren();
 
   const nameLabel = document.createElement("label");
-  nameLabel.textContent = "Widget name";
+  nameLabel.textContent = type === "shortcut" ? "Shortcut name" : "Widget name";
   const nameInput = document.createElement("input");
   nameInput.name = "widget-name";
-  nameInput.value = widget?.name || definition.name;
+  let name = clone ? "Clone " : "";
+  const encoder = new TextEncoder();
+  for (const character of widget?.name || definition.name) {
+    if (encoder.encode(name + character).length > 120) break;
+    name += character;
+  }
+  nameInput.value = name;
   nameInput.required = true;
   nameInput.maxLength = 120;
   nameLabel.appendChild(nameInput);
   formFields.appendChild(nameLabel);
 
   const hrefLabel = document.createElement("label");
-  hrefLabel.textContent = "Service link (href)";
+  hrefLabel.textContent = type === "shortcut" ? "Shortcut link (href)" : "Service link (href)";
   const hrefInput = document.createElement("input");
   hrefInput.name = "widget-href";
   hrefInput.type = "url";
+  hrefInput.required = type === "shortcut";
   hrefInput.placeholder = "https://service.example";
   hrefInput.value = widget?.href || widgetServiceURL(widget || {type, options: {}});
   hrefLabel.appendChild(hrefInput);
@@ -1919,8 +2003,8 @@ function openWidgetDialog(type, widget = null, page = pendingWidgetPage) {
   pageLabel.appendChild(pageSelect);
   layout.appendChild(pageLabel);
   for (const [name, label, min, max, fallback] of [
-    ["widget-width", "Width (columns)", 1, 4, widget?.width || 4],
-    ["widget-height", "Height (rows)", 1, 3, widget?.height || (type === "calendar" ? 3 : 1)],
+    ["widget-width", "Width (columns)", 1, type === "shortcut" ? 8 : 4, widget?.width || (type === "shortcut" ? 1 : 4)],
+    ["widget-height", "Height (rows)", 1, type === "shortcut" ? 6 : 3, widget?.height || (type === "calendar" ? 3 : 1)],
   ]) {
     const sizeLabel = document.createElement("label");
     sizeLabel.textContent = label;
@@ -1943,9 +2027,11 @@ function openWidgetDialog(type, widget = null, page = pendingWidgetPage) {
   iconHeading.textContent = "Custom icon";
   const iconHelp = document.createElement("p");
   iconHelp.className = "settings-help";
-  iconHelp.textContent = "Upload an SVG, PNG, JPEG, or GIF. If no custom icon is set, the global widget icon is used.";
+  iconHelp.textContent = type === "shortcut"
+    ? "Upload an SVG, PNG, JPEG, or GIF. Without a custom icon, the site's favicon is used."
+    : "Upload an SVG, PNG, JPEG, or GIF. If no custom icon is set, the global widget icon is used.";
   const iconLabel = document.createElement("label");
-  iconLabel.textContent = widget?.customIcon ? "Replace custom widget icon" : "Upload custom widget icon";
+  iconLabel.textContent = widget?.customIcon ? "Replace custom icon" : "Upload custom icon";
   const iconInput = document.createElement("input");
   iconInput.name = "widget-custom-icon";
   iconInput.type = "file";
@@ -1959,7 +2045,9 @@ function openWidgetDialog(type, widget = null, page = pendingWidgetPage) {
     removeInput.name = "widget-remove-icon";
     removeInput.type = "checkbox";
     const removeText = document.createElement("span");
-    removeText.textContent = "Remove custom icon and use the global widget icon";
+    removeText.textContent = type === "shortcut"
+      ? "Clear custom icon and use the site's favicon"
+      : "Remove custom icon and use the global widget icon";
     removeLabel.append(removeInput, removeText);
     removeInput.addEventListener("change", () => {
       if (removeInput.checked) iconInput.value = "";
@@ -2022,7 +2110,7 @@ function openWidgetDialog(type, widget = null, page = pendingWidgetPage) {
     formFields.appendChild(saved);
   }
 
-  if (!["calendar", "feed", "iframe", "mjpeg"].includes(type)) {
+  if (!["calendar", "feed", "iframe", "mjpeg", "shortcut"].includes(type)) {
     const section = document.createElement("section");
     section.className = "widget-metrics-section";
     if (type === "customapi") section.dataset.customapiMappings = "true";
@@ -2052,6 +2140,12 @@ $("#add-folder-choice").onclick = () => {
 $("#add-widget-choice").onclick = () => {
   $("#add-menu-dialog").close();
   openWidgetTypeDialog();
+};
+$("#add-shortcut-choice").onclick = () => {
+  $("#add-menu-dialog").close();
+  pendingWidgetPage = activeWidgetPage;
+  pendingWidgetSide = activeWidgetPage === 0 ? "left" : "";
+  openWidgetDialog("shortcut", null, activeWidgetPage);
 };
 $("#create-widget-button").onclick = () => openWidgetTypeDialog();
 $("#choose-widget-type").onclick = () => {
@@ -2115,14 +2209,21 @@ $("#widget-form").onsubmit = async event => {
     href: read("widget-href").trim(),
     width: Number(read("widget-width")),
     height: Number(read("widget-height")),
-    side: Number(read("widget-page")) === 0 ? existing?.side || pendingWidgetSide || "left" : existing?.side || "",
+    side: Number(read("widget-page")) === 0
+      ? existing?.side || cloningShortcut?.side || pendingWidgetSide || "left"
+      : existing?.side || cloningShortcut?.side || "",
     fields,
     options,
   };
   const customIconFile = form.elements.namedItem("widget-custom-icon")?.files?.[0];
   const removeCustomIcon = Boolean(form.elements.namedItem("widget-remove-icon")?.checked);
+  let clonedIcon = null;
   let saved;
   try {
+    if (cloningShortcut?.customIcon && !customIconFile && !removeCustomIcon) {
+      const response = await apiResponse(`/api/widgets/${encodeURIComponent(cloningShortcut.id)}/icon`);
+      clonedIcon = await response.blob();
+    }
     if (editingWidgetId) {
       const existing = widgets.find(widget => widget.id === editingWidgetId);
       invalidateWidgetCache(existing);
@@ -2142,6 +2243,7 @@ $("#widget-form").onsubmit = async event => {
   editingWidgetId = saved.id;
   try {
     if (customIconFile) await uploadWidgetIcon(saved.id, customIconFile);
+    else if (clonedIcon) await uploadWidgetIcon(saved.id, clonedIcon);
     else if (removeCustomIcon) await resetWidgetIcon(saved.id);
   } catch (error) {
     try {
@@ -2157,6 +2259,7 @@ $("#widget-form").onsubmit = async event => {
   $("#widget-dialog").close();
   editingWidgetId = null;
   editingWidgetType = "";
+  cloningShortcut = null;
   pendingWidgetPage = Number(widget.page);
   pendingWidgetSide = widget.side || "";
   try {
