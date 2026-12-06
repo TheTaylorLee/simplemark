@@ -11,14 +11,19 @@ Simplemark organizes bookmarks and folders in a searchable tree served in a simp
 ## Features
 
 - Searchable bookmarks and nested folders with drag-and-drop, local favicons,
-  and Chromium/Firefox-compatible import and export.
+  a visual folder-icon picker, and Chromium/Firefox-compatible import and export.
 - Responsive, customizable service widgets with drag-and-drop layouts,
-  resizable cards, themed styling, and up to three additional pages.
+  resizable cards, themed styling, and up to four additional pages numbered 0–3.
 - Shortcuts in widget areas, with site favicons or custom icons, optional
   inline labels, cloning, and resizable, sortable placement alongside widgets.
+- Collapsible widget sections, added with the plus button, group widgets and
+  shortcuts. Drag items into a section or above and below its header; deleting
+  a section can keep its items or delete them too.
 - A broad range of service integrations, including Sonarr/Radarr calendar,
   media and home automation services, and custom API/RSS widgets. Health and
   performance monitoring is intentionally excluded.
+- Calendar rows identify Radarr cinema, digital, and physical releases.
+- Tracearr stream rows show the viewer, server, and playback progress.
 - Configurable search providers, backgrounds, colors, and icons.
 - Optional login and persistent BadgerDB storage. Service credentials are not
   encrypted at rest; use HTTPS and restrict network access.
@@ -55,15 +60,8 @@ docker compose pull
 docker compose up -d
 ```
 
-The app itself serves HTTP only. If you access it through a reverse proxy,
-configure `HOST_URL` to the URL users should reach from the home button:
-
-```sh
-HOST_URL=https://bookmarks.example.com docker compose up -d
-```
-
-`HOST_URL` defaults to `http://localhost:8090`. It sets the home-button
-destination; it does not change the app's listener or enable TLS.
+The app itself serves HTTP only. The home button returns to the main page and
+appears when at least one additional page is enabled.
 
 ## Build and run from source
 
@@ -71,7 +69,6 @@ destination; it does not change the app's listener or enable TLS.
 docker build -t simplemark:test .
 docker run --rm --name simplemark-test \
   -p 2222:8090 \
-  -e HOST_URL=http://localhost:2222 \
   -v "$PWD/data:/data" \
   simplemark:test
 ```
@@ -111,4 +108,6 @@ error identifies the directory containing the original files. If the process
 stops during a restore, startup halts and reports the staging directory; inspect
 its `old/` files and recover the data before removing that directory and
 restarting. Bookmark-only HTML import/export remains available separately in
-**Settings → General**.
+**Settings → General**. A top-level Edge **Favorites Bar** is imported into
+the application root (case-insensitively); exports recreate that folder and
+keep a top-level **Other Favorites** folder separate.

@@ -16,8 +16,13 @@ let initialFolderExpansionSet = false;
 const expandedByParent = new Map();
 const BUILTIN_ICON_URL = "/static/default-icon.svg?v=2";
 let draggedWidgetId = null;
+let editingSectionId = null;
+let deletingSectionId = null;
 
 const $ = (selector) => document.querySelector(selector);
+
+document.addEventListener("drop", () => document.body.classList.remove("widget-dragging"), true);
+document.addEventListener("dragend", () => document.body.classList.remove("widget-dragging"), true);
 
 async function apiResponse(path, options = {}) {
   const response = await fetch(path, options);
@@ -60,8 +65,6 @@ function applySettings() {
   document.body.classList.toggle("custom-background", useImage);
   if (useImage) document.body.style.setProperty("--page-image", `url("/backgrounds/${encodeURIComponent(settings.background)}")`);
   $("#page-icon").href = settings.web_icon || BUILTIN_ICON_URL;
-  $("#home-button").href = settings.home_url || "/";
-  $("#home-button").hidden = settings.show_home_button === "false";
   $("#logout-button").hidden = settings.auth_enabled !== "true";
   for (const panel of document.querySelectorAll(".dashboard-panel")) {
     panel.classList.toggle("no-glass", settings.glass_enabled !== "true");
@@ -122,49 +125,66 @@ function render() {
 
 function renderWidgetPages() {
   const nav = $("#widget-page-nav");
+  const home = $("#home-button");
   nav.replaceChildren();
-  const pageCount = Math.max(0, Math.min(3, Number(settings.widget_pages || 0)));
+  const pageCount = Math.max(0, Math.min(4, Number(settings.widget_pages || 0)));
   if (activeWidgetPage > pageCount) activeWidgetPage = 0;
+  home.hidden = pageCount === 0;
   nav.hidden = pageCount === 0;
   const isMainPage = activeWidgetPage === 0;
+  if (isMainPage) home.setAttribute("aria-current", "page");
+  else home.removeAttribute("aria-current");
   $("#bookmark-panel").hidden = !isMainPage;
   $("#left-widget-panel").hidden = !isMainPage;
   $("#right-widget-panel").hidden = !isMainPage;
   $("#page-widget-panel").hidden = isMainPage;
   $("#dashboard-shell").classList.toggle("widget-page-active", activeWidgetPage > 0);
   if (nav.hidden) return;
-  for (let page = 0; page <= pageCount; page += 1) {
+  for (let page = 1; page <= pageCount; page += 1) {
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = String(page);
-    button.setAttribute("aria-label", page === 0 ? "Main page" : `Widget page ${page}`);
+    button.textContent = String(page - 1);
+    button.setAttribute("aria-label", `Widget page ${page - 1}`);
     button.setAttribute("aria-current", String(activeWidgetPage === page));
     button.onclick = () => {
       activeWidgetPage = page;
       render();
     };
-    button.addEventListener("dragover", event => {
-      if (!draggedWidgetId) return;
-      event.preventDefault();
-      button.classList.add("widget-page-drop-target");
-    });
-    button.addEventListener("dragleave", () => button.classList.remove("widget-page-drop-target"));
-    button.addEventListener("drop", async event => {
-      event.preventDefault();
-      event.stopPropagation();
-      button.classList.remove("widget-page-drop-target");
-      if (draggedWidgetId) await moveWidgetToPosition(draggedWidgetId, page, 0, page === 0 ? "left" : "");
-    });
+    bindWidgetPageDropTarget(button, page);
     nav.appendChild(button);
   }
 }
+
+function bindWidgetPageDropTarget(target, page) {
+  target.addEventListener("dragover", event => {
+    if (!draggedWidgetId) return;
+    event.preventDefault();
+    target.classList.add("widget-page-drop-target");
+  });
+  target.addEventListener("dragleave", () => target.classList.remove("widget-page-drop-target"));
+  target.addEventListener("drop", async event => {
+    event.preventDefault();
+    event.stopPropagation();
+    target.classList.remove("widget-page-drop-target");
+    if (draggedWidgetId) await moveWidgetToPosition(draggedWidgetId, page, 0, page === 0 ? "left" : "");
+  });
+}
+
+const homeButton = $("#home-button");
+bindWidgetPageDropTarget(homeButton, 0);
+homeButton.onclick = event => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+  event.preventDefault();
+  activeWidgetPage = 0;
+  render();
+};
 
 document.addEventListener("keydown", event => {
   if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat) return;
   if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable='true'], [role='textbox']")) return;
   const match = event.code.match(/^(?:Digit|Numpad)([0-3])$/);
-  if (!match) return;
-  const page = Number(match[1]);
+  if (!match && event.code !== "Home") return;
+  const page = match ? Number(match[1]) + 1 : 0;
   if (page > Number(settings.widget_pages || 0)) return;
   event.preventDefault();
   activeWidgetPage = page;
@@ -194,7 +214,7 @@ function renderWidgets() {
 
   const column = document.createElement("div");
   column.className = "widget-column widget-page-grid";
-  pageWidgets.forEach(widget => column.appendChild(renderWidget(widget)));
+  renderWidgetItems(column, pageWidgets);
   fullList.appendChild(column);
   bindWidgetDropZone(column, activeWidgetPage, "");
 }
@@ -203,9 +223,108 @@ function renderWidgetColumn(list, items, label, side) {
   const column = document.createElement("div");
   column.className = "widget-column";
   column.dataset.widgetSide = side;
-  for (const widget of items) column.appendChild(renderWidget(widget));
+  renderWidgetItems(column, items);
   list.appendChild(column);
   bindWidgetDropZone(column, 0, side);
+}
+
+function renderWidgetItems(column, items) {
+  for (const widget of items.filter(item => !item.sectionId)) {
+    column.appendChild(widget.type === "section" ? renderWidgetSection(widget, items) : renderWidget(widget));
+  }
+}
+
+function renderWidgetSection(section, items) {
+  const wrapper = document.createElement("section");
+  wrapper.className = "widget-section";
+  wrapper.dataset.widgetId = section.id;
+  const header = document.createElement("div");
+  header.className = `service-widget widget-section-header${settings.glass_enabled === "true" ? "" : " no-glass"}`;
+  header.draggable = true;
+  const toggle = document.createElement("button");
+  toggle.type = "button";
+  toggle.className = "widget-section-toggle";
+  toggle.setAttribute("aria-expanded", String(!section.collapsed));
+  toggle.textContent = `${section.collapsed ? "▸" : "▾"} ${section.name}`;
+  toggle.onclick = async () => {
+    try {
+      await updateWidget({...section, collapsed: !section.collapsed});
+    } catch (error) {
+      alert(error.message);
+    }
+  };
+  header.appendChild(toggle);
+  header.addEventListener("contextmenu", event => {
+    event.preventDefault();
+    event.stopPropagation();
+    showWidgetContextMenu(event, [
+      {label: "Rename section", run: () => openWidgetSectionDialog(section)},
+      {label: "Delete section", run: () => {
+        deletingSectionId = section.id;
+        $("#widget-section-delete-message").textContent = `Delete "${section.name}"? Choose whether to keep its items or delete them too.`;
+        $("#widget-section-delete-dialog").showModal();
+      }},
+    ]);
+  });
+  header.addEventListener("dragstart", event => {
+    draggedWidgetId = section.id;
+    document.body.classList.add("widget-dragging");
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", section.id);
+    header.classList.add("dragging");
+  });
+  const dropMode = event => {
+    const bounds = header.getBoundingClientRect();
+    const fraction = (event.clientY - bounds.top) / bounds.height;
+    if (fraction < 0.25) return "before";
+    if (fraction > 0.75) return "after";
+    return widgets.find(item => item.id === draggedWidgetId)?.type === "section"
+      ? (fraction < 0.5 ? "before" : "after") : "inside";
+  };
+  const clearDrop = () => header.classList.remove("widget-section-drop-before", "widget-section-drop-after", "widget-section-drop-inside");
+  header.addEventListener("dragover", event => {
+    if (!draggedWidgetId || draggedWidgetId === section.id) return;
+    event.preventDefault();
+    event.stopPropagation();
+    clearDrop();
+    header.classList.add(`widget-section-drop-${dropMode(event)}`);
+  });
+  header.addEventListener("dragleave", clearDrop);
+  header.addEventListener("drop", async event => {
+    event.preventDefault();
+    event.stopPropagation();
+    const mode = dropMode(event);
+    clearDrop();
+    if (!draggedWidgetId || draggedWidgetId === section.id) return;
+    const column = wrapper.parentElement;
+    if (!column) return;
+    if (mode === "inside") {
+      const count = items.filter(item => item.sectionId === section.id && item.id !== draggedWidgetId).length;
+      await moveWidgetToPosition(draggedWidgetId, section.page, count, column.dataset.widgetSide || "", section.id);
+    } else {
+      const siblings = widgetDropItems(column);
+      const index = siblings.indexOf(wrapper) + (mode === "after" ? 1 : 0);
+      await moveWidgetToPosition(draggedWidgetId, section.page, index, column.dataset.widgetSide || "");
+    }
+  });
+  header.addEventListener("dragend", () => {
+    draggedWidgetId = null;
+    document.body.classList.remove("widget-dragging");
+    header.classList.remove("dragging");
+    clearDrop();
+    document.querySelectorAll(".widget-drop-active, .widget-page-drop-target").forEach(element => element.classList.remove("widget-drop-active", "widget-page-drop-target"));
+  });
+  wrapper.appendChild(header);
+  if (!section.collapsed) {
+    const contents = document.createElement("div");
+    contents.className = "widget-column widget-section-contents";
+    contents.dataset.widgetSide = section.page === 0 ? section.side : "";
+    contents.dataset.sectionId = section.id;
+    for (const child of items.filter(item => item.sectionId === section.id)) contents.appendChild(renderWidget(child));
+    wrapper.appendChild(contents);
+    bindWidgetDropZone(contents, section.page, section.page === 0 ? section.side : "", section.id);
+  }
+  return wrapper;
 }
 
 function widgetServiceURL(widget) {
@@ -260,12 +379,18 @@ function renderWidget(widget) {
   });
   card.addEventListener("dragstart", event => {
     draggedWidgetId = widget.id;
+    document.body.classList.add("widget-dragging");
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/plain", widget.id);
     card.classList.add("dragging");
   });
   card.addEventListener("dragover", event => {
+    if (card.parentElement?.dataset.sectionId && widgets.find(item => item.id === draggedWidgetId)?.type === "section") {
+      event.stopPropagation();
+      return;
+    }
     event.preventDefault();
+    event.stopPropagation();
     if (draggedWidgetId && draggedWidgetId !== widget.id) {
       const before = widgetDropBefore(card, event);
       card.classList.toggle("widget-drop-before", before);
@@ -280,13 +405,14 @@ function renderWidget(widget) {
     if (!draggedWidgetId || draggedWidgetId === widget.id) return;
     const column = card.parentElement;
     if (!column) return;
-    const cards = [...column.children].filter(element =>
-      element.classList.contains("service-widget") && element.dataset.widgetId !== draggedWidgetId);
+    if (column.dataset.sectionId && widgets.find(item => item.id === draggedWidgetId)?.type === "section") return;
+    const cards = widgetDropItems(column);
     const index = cards.indexOf(card) + (widgetDropBefore(card, event) ? 0 : 1);
-    await moveWidgetToPosition(draggedWidgetId, widget.page, index, column.dataset.widgetSide || "");
+    await moveWidgetToPosition(draggedWidgetId, widget.page, index, column.dataset.widgetSide || "", column.dataset.sectionId || "");
   });
   card.addEventListener("dragend", () => {
     draggedWidgetId = null;
+    document.body.classList.remove("widget-dragging");
     card.classList.remove("dragging", "widget-drop-before", "widget-drop-after");
     document.querySelectorAll(".widget-drop-active, .widget-page-drop-target").forEach(element => element.classList.remove("widget-drop-active", "widget-page-drop-target"));
   });
@@ -364,9 +490,13 @@ function widgetDropBefore(card, event) {
   return Math.abs(x) >= Math.abs(y) ? x < 0 : y < 0;
 }
 
+function widgetDropItems(column) {
+  return [...column.children].filter(element =>
+    (element.classList.contains("service-widget") || element.classList.contains("widget-section")) && element.dataset.widgetId !== draggedWidgetId);
+}
+
 function widgetInsertionIndex(column, event) {
-  const cards = [...column.children].filter(element =>
-    element.classList.contains("service-widget") && element.dataset.widgetId !== draggedWidgetId);
+  const cards = widgetDropItems(column);
   let closest = -1;
   let distance = Infinity;
   for (let index = 0; index < cards.length; index += 1) {
@@ -381,10 +511,15 @@ function widgetInsertionIndex(column, event) {
   return closest < 0 ? 0 : closest + (widgetDropBefore(cards[closest], event) ? 0 : 1);
 }
 
-function bindWidgetDropZone(column, page, side) {
+function bindWidgetDropZone(column, page, side, sectionId = "") {
   column.ondragover = event => {
     if (!draggedWidgetId) return;
+    if (sectionId && widgets.find(item => item.id === draggedWidgetId)?.type === "section") {
+      event.stopPropagation();
+      return;
+    }
     event.preventDefault();
+    event.stopPropagation();
     column.classList.add("widget-drop-active");
   };
   column.ondragleave = event => {
@@ -392,10 +527,14 @@ function bindWidgetDropZone(column, page, side) {
   };
   column.ondrop = async event => {
     if (!draggedWidgetId) return;
+    if (sectionId && widgets.find(item => item.id === draggedWidgetId)?.type === "section") {
+      event.stopPropagation();
+      return;
+    }
     event.preventDefault();
     event.stopPropagation();
     column.classList.remove("widget-drop-active");
-    await moveWidgetToPosition(draggedWidgetId, page, widgetInsertionIndex(column, event), side);
+    await moveWidgetToPosition(draggedWidgetId, page, widgetInsertionIndex(column, event), side, sectionId);
   };
 }
 
@@ -419,7 +558,7 @@ function showWidgetContextMenu(event, actions) {
 
 for (const panel of document.querySelectorAll(".widget-area")) {
   panel.addEventListener("contextmenu", event => {
-    if (event.target.closest(".service-widget")) return;
+    if (event.target.closest(".service-widget, .widget-section")) return;
     event.preventDefault();
     const side = event.target.closest("[data-widget-side]")?.dataset.widgetSide || "left";
     showWidgetContextMenu(event, [{
@@ -518,7 +657,7 @@ function fitStreamWidgetHeight(card, data) {
   let rows = baseRows;
   const streams = data.layout === "tracearr-streams" && !data.error ? (data.items || []).length : 0;
   if (streams) {
-    const needed = 46 + streams * 26 + ((data.fields || []).length ? 40 : 0);
+    const needed = 46 + streams * 42 + ((data.fields || []).length ? 40 : 0);
     rows = WIDGET_ROW_HEIGHTS.findIndex(height => height >= needed) + 1 || 3;
     rows = Math.max(baseRows, rows);
   }
@@ -591,11 +730,19 @@ function renderWidgetValues(target, data) {
     }
     if (data.layout === "tracearr-streams") {
       row.classList.add("tracearr-stream-item");
+      row.style.setProperty("--stream-progress", `${Math.max(0, Math.min(100, Number(item.progress) || 0))}%`);
+      const details = document.createElement("div");
+      details.className = "tracearr-stream-details";
       const name = document.createElement("span");
       name.className = "tracearr-stream-title";
       name.textContent = item.value;
       name.title = item.value;
-      row.append(streamStateIcon(item.label), name);
+      const info = document.createElement("span");
+      info.className = "tracearr-stream-info";
+      info.textContent = item.additional;
+      info.title = item.additional;
+      details.append(name, info);
+      row.append(streamStateIcon(item.label), details);
       target.appendChild(row);
       continue;
     }
@@ -730,6 +877,12 @@ function calendarEventRow(event, dateText) {
   title.className = "calendar-event-title";
   title.textContent = event.value;
   row.append(date, title);
+  if (event.source === "radarr" && event.releaseType) {
+    const releaseType = document.createElement("span");
+    releaseType.className = "calendar-event-release-type";
+    releaseType.textContent = event.releaseType;
+    row.appendChild(releaseType);
+  }
   row.title = event.tooltip || event.label;
   return row;
 }
@@ -884,53 +1037,12 @@ function renderCalendarWidget(target, data) {
   target.appendChild(eventList);
 }
 
-async function moveWidgetToPosition(movingID, page, position, side = "") {
-  const moving = widgets.find(widget => widget.id === movingID);
-  if (!moving) return;
-  const oldPage = moving.page;
-  const oldSide = moving.side;
-  const targetPage = widgets
-    .filter(widget => widget.page === page && widget.id !== moving.id)
-    .sort((a, b) => a.sortOrder - b.sortOrder);
-  let insertionIndex = Math.max(0, Math.min(position, targetPage.length));
-  if (page === 0 && (side === "left" || side === "right")) {
-    const sideWidgets = targetPage.filter((widget, index) => widgetSide(widget, index) === side);
-    const sidePosition = Math.max(0, Math.min(position, sideWidgets.length));
-    if (sidePosition < sideWidgets.length) {
-      insertionIndex = targetPage.indexOf(sideWidgets[sidePosition]);
-    } else {
-      const lastSideWidget = sideWidgets.at(-1);
-      insertionIndex = lastSideWidget ? targetPage.indexOf(lastSideWidget) + 1 : targetPage.length;
-    }
-  }
-  moving.page = page;
-  if (page === 0 && (side === "left" || side === "right")) moving.side = side;
-  targetPage.splice(insertionIndex, 0, moving);
-  targetPage.forEach((widget, index) => { widget.sortOrder = index; });
-
+async function moveWidgetToPosition(movingID, page, position, side = "", sectionId = "") {
   try {
-    if (moving.page !== oldPage || moving.side !== oldSide) {
-      const response = await api(`/api/widgets/${encodeURIComponent(moving.id)}`, {
-        method: "PUT",
-        headers: {"Content-Type":"application/json"},
-        body: JSON.stringify(moving),
-      });
-      widgets = widgets.map(widget => widget.id === moving.id ? response : widget);
-    }
-    if (oldPage !== page) {
-      const oldPageWidgets = widgets
-        .filter(widget => widget.page === oldPage && widget.id !== moving.id)
-        .sort((a, b) => a.sortOrder - b.sortOrder);
-      await api("/api/widgets/reorder", {
-        method: "POST",
-        headers: {"Content-Type":"application/json"},
-        body: JSON.stringify({page: oldPage, ids: oldPageWidgets.map(widget => widget.id)}),
-      });
-    }
-    await api("/api/widgets/reorder", {
+    await api("/api/widgets/move", {
       method: "POST",
       headers: {"Content-Type":"application/json"},
-      body: JSON.stringify({page, ids: targetPage.map(widget => widget.id)}),
+      body: JSON.stringify({id: movingID, page, side, sectionId, position}),
     });
     activeWidgetPage = page;
     await load();
@@ -1213,13 +1325,72 @@ function isDescendant(folderId, nodeId) {
   return folder.parentId === nodeId || (folder.parentId && isDescendant(folder.parentId, nodeId));
 }
 
+const folderIconChoices = [
+  ["folder", "Folder"], ["folder-open", "Folder open"], ["star", "Star"],
+  ["bookmark", "Bookmark"], ["home", "Home"], ["office", "Office building"],
+  ["briefcase", "Work"], ["globe", "Web"], ["computer", "Computer"],
+  ["code", "Code"], ["server", "Server"], ["cloud", "Cloud"],
+  ["lock", "Security"], ["heart", "Health"], ["shopping", "Shopping"],
+  ["book", "Books"], ["music", "Music"], ["gamepad", "Games"],
+  ["tools", "Tools"], ["calendar", "Calendar"],
+];
+
+function folderIconGraphic(url) {
+  if (!url.startsWith("/")) {
+    const text = document.createElement("span");
+    text.className = "folder-icon-legacy";
+    text.textContent = url;
+    return text;
+  }
+  const image = document.createElement("img");
+  image.src = url;
+  image.alt = "";
+  return image;
+}
+
+function renderFolderIconChoices(selected) {
+  const options = $("#folder-icon-options");
+  options.replaceChildren();
+  const choices = folderIconChoices.map(([file, label]) => [`/static/icons/${file}.svg`, label]);
+  if (!choices.some(([url]) => url === selected)) choices.push([selected, "Current icon"]);
+  for (const [url, name] of choices) {
+    const label = document.createElement("label");
+    const input = document.createElement("input");
+    input.type = "radio";
+    input.name = "folder-icon";
+    input.value = url;
+    input.checked = url === selected;
+    const tile = document.createElement("span");
+    tile.className = "folder-icon-choice";
+    const text = document.createElement("span");
+    text.textContent = name;
+    tile.append(folderIconGraphic(url), text);
+    label.append(input, tile);
+    options.appendChild(label);
+    if (input.checked) {
+      $("#folder-icon-preview").replaceChildren(folderIconGraphic(url));
+      $("#folder-icon-name").textContent = name;
+    }
+  }
+  $("#node-icon").value = selected;
+  $("#folder-icon-picker").open = false;
+}
+
+$("#folder-icon-options").addEventListener("change", event => {
+  const input = event.target;
+  if (!(input instanceof HTMLInputElement) || input.name !== "folder-icon") return;
+  $("#node-icon").value = input.value;
+  $("#folder-icon-preview").replaceChildren(folderIconGraphic(input.value));
+  $("#folder-icon-name").textContent = input.closest("label").textContent;
+});
+
 function openNodeDialog(node = null, parentId = null, moveOnly = false, kind = "bookmark") {
   editingNodeId = node?.id || null;
   editingKind = node?.kind || kind;
   $("#node-dialog-title").textContent = moveOnly ? "Move" : node ? "Edit" : "Add";
   $("#node-name").value = node?.name || "";
   $("#node-url").value = node?.url || "";
-  $("#node-icon").value = node?.icon || "/static/icons/folder.svg";
+  renderFolderIconChoices(node?.icon || "/static/icons/folder.svg");
   $("#node-name").disabled = moveOnly;
   $("#node-url").disabled = moveOnly;
   updateNodeFields(moveOnly);
@@ -1453,8 +1624,6 @@ for (const button of mobileActions.querySelectorAll("button")) {
 async function openSettings() {
   settings = await api("/api/settings");
   searchSites = parseSearchSites(settings.search_sites);
-  $("#home-url").value = settings.home_url || window.location.origin;
-  $("#show-home-button").checked = settings.show_home_button !== "false";
   $("#auth-enabled").checked = settings.auth_enabled === "true";
   $("#auth-username").value = settings.auth_username || "";
   $("#auth-password").value = "";
@@ -1616,19 +1785,20 @@ async function resetWidgetIcon(widgetId) {
 function renderWidgetSettingsList() {
   const list = $("#widget-settings-list");
   list.replaceChildren();
-  if (!widgets.length) {
+  const configuredWidgets = widgets.filter(widget => widget.type !== "section");
+  if (!configuredWidgets.length) {
     const empty = document.createElement("p");
     empty.className = "settings-help";
     empty.textContent = "No widgets configured.";
     list.appendChild(empty);
     return;
   }
-  for (const widget of [...widgets].sort((a, b) => a.page - b.page || a.sortOrder - b.sortOrder)) {
+  for (const widget of configuredWidgets.sort((a, b) => a.page - b.page || a.sortOrder - b.sortOrder)) {
     const row = document.createElement("div");
     row.className = "widget-setting-row";
     const label = document.createElement("span");
     const definition = widgetCatalog.find(item => item.type === widget.type);
-    label.textContent = `${widget.name} · ${definition?.name || widget.type} · Page ${widget.page}`;
+    label.textContent = `${widget.name} · ${definition?.name || widget.type} · ${widget.page === 0 ? "Home" : `Page ${widget.page - 1}`}`;
     const actions = document.createElement("div");
     actions.className = "widget-setting-actions";
     const iconInput = document.createElement("input");
@@ -1990,13 +2160,13 @@ function openWidgetDialog(type, widget = null, page = pendingWidgetPage, clone =
   const layout = document.createElement("div");
   layout.className = "widget-layout-fields";
   const pageLabel = document.createElement("label");
-  pageLabel.textContent = "Page (0 is the main page)";
+  pageLabel.textContent = "Page";
   const pageSelect = document.createElement("select");
   pageSelect.name = "widget-page";
-  for (let value = 0; value <= 3; value += 1) {
+  for (let value = 0; value <= 4; value += 1) {
     const option = document.createElement("option");
     option.value = String(value);
-    option.textContent = String(value);
+    option.textContent = value === 0 ? "Home" : String(value - 1);
     pageSelect.appendChild(option);
   }
   pageSelect.value = String(widget?.page ?? page);
@@ -2147,6 +2317,58 @@ $("#add-shortcut-choice").onclick = () => {
   pendingWidgetSide = activeWidgetPage === 0 ? "left" : "";
   openWidgetDialog("shortcut", null, activeWidgetPage);
 };
+function openWidgetSectionDialog(section = null) {
+  editingSectionId = section?.id || null;
+  $("#widget-section-title").textContent = section ? "Rename widget section" : "Add widget section";
+  $("#widget-section-name").value = section?.name || "";
+  $("#widget-section-dialog").showModal();
+  $("#widget-section-name").focus();
+}
+
+$("#add-section-choice").onclick = () => {
+  $("#add-menu-dialog").close();
+  openWidgetSectionDialog();
+};
+$("#widget-section-form").onsubmit = async event => {
+  event.preventDefault();
+  const existing = widgets.find(widget => widget.id === editingSectionId);
+  const section = {
+    ...(existing || {type: "section", page: activeWidgetPage, side: activeWidgetPage === 0 ? "left" : "", width: 4, height: 1}),
+    name: $("#widget-section-name").value.trim(),
+  };
+  if (!section.name) {
+    alert("Enter a section title.");
+    return;
+  }
+  try {
+    await api(existing ? `/api/widgets/${encodeURIComponent(existing.id)}` : "/api/widgets", {
+      method: existing ? "PUT" : "POST",
+      headers: {"Content-Type":"application/json"},
+      body: JSON.stringify(section),
+    });
+    $("#widget-section-dialog").close();
+    await load();
+  } catch (error) {
+    alert(error.message);
+  }
+};
+async function deleteWidgetSection(contents) {
+  const section = widgets.find(widget => widget.id === deletingSectionId && widget.type === "section");
+  if (!section) return;
+  try {
+    await api(`/api/widgets/${encodeURIComponent(section.id)}?contents=${contents}`, {method: "DELETE"});
+    if (contents === "delete") {
+      for (const widget of widgets.filter(item => item.sectionId === section.id)) invalidateWidgetCache(widget);
+    }
+    $("#widget-section-delete-dialog").close();
+    deletingSectionId = null;
+    await load();
+  } catch (error) {
+    alert(error.message);
+  }
+}
+$("#delete-section-keep").onclick = () => deleteWidgetSection("keep");
+$("#delete-section-contents").onclick = () => deleteWidgetSection("delete");
 $("#create-widget-button").onclick = () => openWidgetTypeDialog();
 $("#choose-widget-type").onclick = () => {
   const type = $("#widget-type-select").value;
@@ -2212,6 +2434,7 @@ $("#widget-form").onsubmit = async event => {
     side: Number(read("widget-page")) === 0
       ? existing?.side || cloningShortcut?.side || pendingWidgetSide || "left"
       : existing?.side || cloningShortcut?.side || "",
+    sectionId: existing?.sectionId || (cloningShortcut?.page === Number(read("widget-page")) ? cloningShortcut.sectionId : "") || "",
     fields,
     options,
   };
@@ -2365,8 +2588,6 @@ async function saveSettings(closeAfterSave) {
   const authChanged = previousAuthEnabled !== nextAuthEnabled ||
     (nextAuthEnabled && (previousAuthUsername !== nextAuthUsername || authPassword !== ""));
   const payload = {
-    home_url: $("#home-url").value.trim(),
-    show_home_button: String($("#show-home-button").checked),
     auth_enabled: String(nextAuthEnabled),
     auth_username: nextAuthUsername,
     auth_password: authPassword,

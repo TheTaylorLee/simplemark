@@ -26,6 +26,7 @@ import (
 )
 
 const widgetSettingsKey = "widget_configs"
+const maxWidgetPage = 4
 const maxWidgetConfigBytes = 1 << 20
 const maxWidgetResponseBytes = 2 << 20
 const maxArrLibraryResponseBytes = 32 << 20
@@ -70,6 +71,8 @@ type WidgetConfig struct {
 	Href       string            `json:"href,omitempty"`
 	Page       int               `json:"page"`
 	Side       string            `json:"side,omitempty"`
+	SectionID  string            `json:"sectionId,omitempty"`
+	Collapsed  bool              `json:"collapsed,omitempty"`
 	Width      int               `json:"width"`
 	Height     int               `json:"height"`
 	Fields     []WidgetField     `json:"fields"`
@@ -101,6 +104,7 @@ type WidgetValue struct {
 	Time            string  `json:"time,omitempty"`
 	Href            string  `json:"href,omitempty"`
 	Source          string  `json:"source,omitempty"`
+	ReleaseType     string  `json:"releaseType,omitempty"`
 	Tooltip         string  `json:"tooltip,omitempty"`
 	Downloaded      bool    `json:"downloaded,omitempty"`
 	Additional      string  `json:"additional,omitempty"`
@@ -775,9 +779,14 @@ func widgetConfigsHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		input.ID = id
+		var validationErr error
 		err = appStore.Update(func(state *AppState) error {
 			widgets, err := widgetConfigs(*state)
 			if err != nil {
+				return err
+			}
+			if err := validateWidgetSection(input, widgets); err != nil {
+				validationErr = err
 				return err
 			}
 			input.SortOrder = len(widgets)
@@ -785,6 +794,10 @@ func widgetConfigsHandler(w http.ResponseWriter, r *http.Request) {
 			return saveWidgetConfigs(state, widgets)
 		})
 		if err != nil {
+			if validationErr != nil {
+				jsonOut(w, http.StatusBadRequest, map[string]string{"error": validationErr.Error()})
+				return
+			}
 			jsonOut(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
@@ -798,6 +811,10 @@ func widgetHandler(w http.ResponseWriter, r *http.Request) {
 	route := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/widgets/"), "/")
 	if route == "reorder" {
 		widgetReorderHandler(w, r)
+		return
+	}
+	if route == "move" {
+		widgetMoveHandler(w, r)
 		return
 	}
 	parts := strings.Split(route, "/")
@@ -843,9 +860,28 @@ func widgetHandler(w http.ResponseWriter, r *http.Request) {
 				input.ID = id
 				input.CustomIcon = previous.CustomIcon
 				preserveWidgetSecrets(&input, previous)
+				if input.Type != previous.Type {
+					validationErr = errors.New("Widget type cannot be changed")
+					return validationErr
+				}
+				if input.Page != previous.Page || input.Side != previous.Side {
+					input.SectionID = ""
+				}
 				if err := validateWidgetConfig(input); err != nil {
 					validationErr = err
 					return err
+				}
+				if err := validateWidgetSection(input, widgets); err != nil {
+					validationErr = err
+					return err
+				}
+				if input.Type == "section" {
+					for child := range widgets {
+						if widgets[child].SectionID == id {
+							widgets[child].Page = input.Page
+							widgets[child].Side = input.Side
+						}
+					}
 				}
 				input.SortOrder = previous.SortOrder
 				if input.Page != previous.Page {
@@ -878,7 +914,7 @@ func widgetHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		jsonOut(w, http.StatusOK, output)
 	case http.MethodDelete:
-		var removedCustomIcon string
+		var removedCustomIcons []string
 		err := appStore.Update(func(state *AppState) error {
 			widgets, err := widgetConfigs(*state)
 			if err != nil {
@@ -906,8 +942,43 @@ func widgetHandler(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 			}
-			removedCustomIcon = widgets[index].CustomIcon
-			widgets = append(widgets[:index], widgets[index+1:]...)
+			removeChildren := r.URL.Query().Get("contents") == "delete"
+			if widgets[index].Type == "section" && r.URL.Query().Get("contents") != "delete" && r.URL.Query().Get("contents") != "keep" {
+				return errors.New("Choose whether to keep or delete section contents")
+			}
+			removedID := widgets[index].ID
+			if widgets[index].Type == "section" && !removeChildren {
+				order := pageWidgetIndices(widgets, page)
+				reordered := make([]int, 0, len(order))
+				for _, widgetIndex := range order {
+					if widgets[widgetIndex].SectionID == removedID {
+						continue
+					}
+					reordered = append(reordered, widgetIndex)
+					if widgets[widgetIndex].ID == removedID {
+						for _, childIndex := range order {
+							if widgets[childIndex].SectionID == removedID {
+								reordered = append(reordered, childIndex)
+							}
+						}
+					}
+				}
+				for position, widgetIndex := range reordered {
+					widgets[widgetIndex].SortOrder = position
+				}
+			}
+			remaining := make([]WidgetConfig, 0, len(widgets))
+			for _, widget := range widgets {
+				if widget.ID == removedID || (widget.SectionID == removedID && removeChildren) {
+					removedCustomIcons = append(removedCustomIcons, widget.CustomIcon)
+					continue
+				}
+				if widget.SectionID == removedID {
+					widget.SectionID = ""
+				}
+				remaining = append(remaining, widget)
+			}
+			widgets = remaining
 			sortPageWidgets(widgets, page)
 			return saveWidgetConfigs(state, widgets)
 		})
@@ -915,12 +986,16 @@ func widgetHandler(w http.ResponseWriter, r *http.Request) {
 			status := http.StatusInternalServerError
 			if err.Error() == "widget not found" {
 				status = http.StatusNotFound
+			} else if err.Error() == "Choose whether to keep or delete section contents" {
+				status = http.StatusBadRequest
 			}
 			jsonOut(w, status, map[string]string{"error": err.Error()})
 			return
 		}
-		if err := removeWidgetCustomIcon(removedCustomIcon); err != nil {
-			log.Printf("remove custom widget icon: %v", err)
+		for _, icon := range removedCustomIcons {
+			if err := removeWidgetCustomIcon(icon); err != nil {
+				log.Printf("remove custom widget icon: %v", err)
+			}
 		}
 		w.WriteHeader(http.StatusNoContent)
 	default:
@@ -1194,6 +1269,140 @@ func sortPageWidgets(widgets []WidgetConfig, page int) {
 	}
 }
 
+func validateWidgetSection(widget WidgetConfig, widgets []WidgetConfig) error {
+	if widget.SectionID == "" {
+		return nil
+	}
+	if widget.Type == "section" {
+		return errors.New("Sections cannot be nested")
+	}
+	for _, section := range widgets {
+		if section.ID == widget.SectionID && section.Type == "section" && section.Page == widget.Page && section.Side == widget.Side {
+			return nil
+		}
+	}
+	return errors.New("Section must exist on the same page and side")
+}
+
+func widgetMoveHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		jsonOut(w, http.StatusMethodNotAllowed, map[string]string{"error": "Method not allowed"})
+		return
+	}
+	var input struct {
+		ID        string `json:"id"`
+		Page      int    `json:"page"`
+		Side      string `json:"side"`
+		SectionID string `json:"sectionId"`
+		Position  int    `json:"position"`
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Page < 0 || input.Page > maxWidgetPage || input.Position < 0 ||
+		(input.Page == 0 && input.Side != "left" && input.Side != "right") || (input.Page != 0 && input.Side != "") {
+		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Invalid widget placement"})
+		return
+	}
+	var validationErr error
+	var notFound bool
+	err := appStore.Update(func(state *AppState) error {
+		widgets, err := widgetConfigs(*state)
+		if err != nil {
+			return err
+		}
+		// Freeze legacy alternating sides before order changes.
+		for position, index := range pageWidgetIndices(widgets, 0) {
+			if widgets[index].Side != "left" && widgets[index].Side != "right" {
+				widgets[index].Side = "left"
+				if position%2 != 0 {
+					widgets[index].Side = "right"
+				}
+			}
+		}
+		moving := -1
+		for i := range widgets {
+			if widgets[i].ID == input.ID {
+				moving = i
+				break
+			}
+		}
+		if moving < 0 {
+			notFound = true
+			return errors.New("Widget not found")
+		}
+		oldPage := widgets[moving].Page
+		widgets[moving].Page = input.Page
+		widgets[moving].Side = input.Side
+		widgets[moving].SectionID = input.SectionID
+		if err := validateWidgetSection(widgets[moving], widgets); err != nil {
+			validationErr = err
+			return err
+		}
+		if widgets[moving].Type == "section" {
+			for i := range widgets {
+				if widgets[i].SectionID == input.ID {
+					widgets[i].Page = input.Page
+					widgets[i].Side = input.Side
+				}
+			}
+		}
+		order := pageWidgetIndices(widgets, input.Page)
+		withoutMoving := make([]int, 0, len(order))
+		siblings := make([]int, 0)
+		for _, index := range order {
+			if index == moving {
+				continue
+			}
+			withoutMoving = append(withoutMoving, index)
+			if widgets[index].SectionID == input.SectionID && (input.Page != 0 || widgets[index].Side == input.Side) {
+				siblings = append(siblings, index)
+			}
+		}
+		position := input.Position
+		if position > len(siblings) {
+			position = len(siblings)
+		}
+		insertAt := len(withoutMoving)
+		if len(siblings) > 0 {
+			anchor := siblings[len(siblings)-1]
+			before := false
+			if position < len(siblings) {
+				anchor = siblings[position]
+				before = true
+			}
+			for i, index := range withoutMoving {
+				if index == anchor {
+					insertAt = i
+					if !before {
+						insertAt++
+					}
+					break
+				}
+			}
+		}
+		withoutMoving = append(withoutMoving, 0)
+		copy(withoutMoving[insertAt+1:], withoutMoving[insertAt:])
+		withoutMoving[insertAt] = moving
+		for position, index := range withoutMoving {
+			widgets[index].SortOrder = position
+		}
+		if oldPage != input.Page {
+			sortPageWidgets(widgets, oldPage)
+		}
+		return saveWidgetConfigs(state, widgets)
+	})
+	if err != nil {
+		status := http.StatusInternalServerError
+		if validationErr != nil {
+			status = http.StatusBadRequest
+		} else if notFound {
+			status = http.StatusNotFound
+		}
+		jsonOut(w, status, map[string]string{"error": err.Error()})
+		return
+	}
+	jsonOut(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
 func decodeWidgetInput(w http.ResponseWriter, r *http.Request, input *WidgetConfig) error {
 	r.Body = http.MaxBytesReader(w, r.Body, maxWidgetConfigBytes)
 	if err := json.NewDecoder(r.Body).Decode(input); err != nil {
@@ -1210,6 +1419,15 @@ func widgetSizeLimits(widgetType string) (int, int) {
 }
 
 func validateWidgetConfig(widget WidgetConfig) error {
+	if widget.Type == "section" {
+		if strings.TrimSpace(widget.Name) == "" || len(widget.Name) > 120 {
+			return errors.New("Section name is required and must be 120 characters or fewer")
+		}
+		if widget.Page < 0 || widget.Page > maxWidgetPage || (widget.Side != "" && widget.Side != "left" && widget.Side != "right") || widget.SectionID != "" {
+			return errors.New("Invalid section placement")
+		}
+		return nil
+	}
 	definition, exists := widgetDefinitionByType[widget.Type]
 	if !exists {
 		return errors.New("Unknown widget type")
@@ -1217,8 +1435,8 @@ func validateWidgetConfig(widget WidgetConfig) error {
 	if strings.TrimSpace(widget.Name) == "" || len(widget.Name) > 120 {
 		return errors.New("Widget name is required and must be 120 characters or fewer")
 	}
-	if widget.Page < 0 || widget.Page > 3 {
-		return errors.New("Widget page must be between 0 and 3")
+	if widget.Page < 0 || widget.Page > maxWidgetPage {
+		return errors.New("Widget page must be between 0 and 4")
 	}
 	if widget.Side != "" && widget.Side != "left" && widget.Side != "right" {
 		return errors.New("Widget side must be left or right")
@@ -1425,7 +1643,7 @@ func widgetReorderHandler(w http.ResponseWriter, r *http.Request) {
 		IDs  []string `json:"ids"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
-	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Page < 0 || input.Page > 3 {
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Page < 0 || input.Page > maxWidgetPage {
 		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Invalid widget order"})
 		return
 	}
@@ -1739,7 +1957,7 @@ func fetchCalendarServiceEvents(ctx context.Context, widget WidgetConfig, start,
 		hrefBase = widget.Options["endpoint"]
 	}
 	for _, event := range events {
-		date, ok := calendarEventDateForService(event, widget.Type, start, end)
+		date, releaseType, ok := calendarEventDateForService(event, widget.Type, start, end)
 		if !ok {
 			continue
 		}
@@ -1749,10 +1967,10 @@ func fetchCalendarServiceEvents(ctx context.Context, widget WidgetConfig, start,
 		}
 		items = append(items, WidgetValue{
 			Label: date.Format("20060102"), Value: title,
-			Time:   calendarEventTime(event, widget.Type),
+			Time:   calendarEventTime(event, widget.Type, date),
 			Href:   calendarServiceEventHref(event, widget.Type, hrefBase),
 			Source: widget.Type, Tooltip: calendarEventTooltip(event, widget.Type),
-			Downloaded: calendarEventDownloaded(event),
+			ReleaseType: releaseType, Downloaded: calendarEventDownloaded(event),
 		})
 	}
 	return items, nil
@@ -1814,7 +2032,7 @@ func calendarServiceEventHref(event map[string]any, service, baseURL string) str
 	return base.String()
 }
 
-func calendarEventTime(event map[string]any, service string) string {
+func calendarEventTime(event map[string]any, service string, date time.Time) string {
 	var candidates []string
 	switch service {
 	case "sonarr":
@@ -1824,6 +2042,12 @@ func calendarEventTime(event map[string]any, service string) string {
 	}
 	for _, key := range candidates {
 		if value, ok := event[key].(string); ok {
+			if service == "radarr" {
+				candidate, valid := parseWidgetCalendarDate(value)
+				if !valid || !candidate.Equal(date) {
+					continue
+				}
+			}
 			if parsed, err := time.Parse(time.RFC3339, value); err == nil {
 				return parsed.UTC().Format(time.RFC3339)
 			}
@@ -1832,17 +2056,20 @@ func calendarEventTime(event map[string]any, service string) string {
 	return ""
 }
 
-func calendarEventDateForService(event map[string]any, service string, start, end time.Time) (time.Time, bool) {
-	var candidates []string
+func calendarEventDateForService(event map[string]any, service string, start, end time.Time) (time.Time, string, bool) {
+	var candidates []struct{ key, releaseType string }
 	switch service {
 	case "sonarr":
-		candidates = []string{"airDate", "airDateUtc"}
+		candidates = []struct{ key, releaseType string }{{"airDate", ""}, {"airDateUtc", ""}}
 	case "radarr":
-		candidates = []string{"digitalRelease", "inCinemas", "physicalRelease"}
+		candidates = []struct{ key, releaseType string }{
+			{"digitalRelease", "Digital"}, {"inCinemas", "Cinema"}, {"physicalRelease", "Physical"},
+		}
 	}
 	var earliest time.Time
-	for _, key := range candidates {
-		value, ok := event[key].(string)
+	var releaseTypes []string
+	for _, candidate := range candidates {
+		value, ok := event[candidate.key].(string)
 		if !ok || value == "" {
 			continue
 		}
@@ -1852,12 +2079,16 @@ func calendarEventDateForService(event map[string]any, service string, start, en
 		}
 		if earliest.IsZero() || date.Before(earliest) {
 			earliest = date
+			releaseTypes = nil
+		}
+		if date.Equal(earliest) && candidate.releaseType != "" {
+			releaseTypes = append(releaseTypes, candidate.releaseType)
 		}
 	}
 	if earliest.IsZero() {
-		return time.Time{}, false
+		return time.Time{}, "", false
 	}
-	return earliest, true
+	return earliest, strings.Join(releaseTypes, " / "), true
 }
 
 func parseWidgetCalendarDate(value string) (time.Time, bool) {

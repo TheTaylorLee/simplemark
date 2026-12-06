@@ -27,8 +27,8 @@ Keep the frontend dependency-free and the runtime lightweight.
 ## Persistent data and runtime
 
 - The application serves plain HTTP on port `8090`.
-- `HOST_URL` defaults the home button destination; the user can override it in
-  **Settings → General**, where the home button can also be hidden.
+- The home button returns to the main page and is shown only when additional
+  widget pages are enabled.
 - `/data` is the persistent bind-mounted directory. BadgerDB is stored in
   `/data/badger`; favicon, custom icon, search-site icon, and background assets
   are stored in their respective subdirectories. Themed service icons are
@@ -42,6 +42,8 @@ Keep the frontend dependency-free and the runtime lightweight.
 
 - Bookmarks and folders remain hierarchical in storage and export. A single
   top-level folder is shown and starts expanded.
+- The folder editor offers a visual icon grid; preserve saved icon URLs,
+  including icons outside the built-in choices, when editing or moving folders.
 - Bookmark links open in a new tab. Search-site URLs use `%s` as the query
   placeholder; enabled sites are URL-sorted and exactly one enabled site is
   selected as default when any are enabled. Google is the initial default.
@@ -50,7 +52,9 @@ Keep the frontend dependency-free and the runtime lightweight.
 - Drag-and-drop supports ordering and moving nodes. Show users whether a drop
   will place an item before, after, or inside a folder.
 - Import/export uses Netscape bookmark HTML compatible with Chromium and
-  Firefox; preserve the stored folder hierarchy in exports.
+  Firefox. Flatten a top-level Favorites Bar case-insensitively on import and
+  recreate it on export; keep Other Favorites separate and preserve nested
+  folder hierarchy.
 - The default bookmark icon and browser-tab icon can be reset to the project
   SVG. Respect the separate General, Appearance, and Search settings tabs.
 - Widgets are stored in the `widget_configs` setting and managed through
@@ -61,8 +65,11 @@ Keep the frontend dependency-free and the runtime lightweight.
 - Optional application authentication is disabled by default. Hash login
   passwords with bcrypt, protect application and API routes, and preserve the
   `SIGUSR1` recovery action that disables authentication and clears credentials.
-- The Widgets settings tab controls zero to three optional widget pages and
-  themed service icons. Keep widget page selection, draggable order, and
+- The General settings tab controls zero to four optional widget pages, labeled
+  0 through 3. The Widgets settings tab controls widget appearance and themed
+  service icons. Widget storage and API page IDs remain
+  0 for Home and 1 through 4 for the numbered pages, preserving existing
+  layouts. Keep widget page selection, draggable order, and
   resizable dimensions (one to four columns by one to three rows) synchronized
   with the API; resizing is available in the context menu and editor, not on
   card buttons. New widgets default to four by one, while Calendar defaults to
@@ -72,12 +79,16 @@ Keep the frontend dependency-free and the runtime lightweight.
   1x1, with sizes up to 8x6. Their required href supplies the cached favicon
   unless a custom icon is set; a shortcut can optionally display its name beside
   the icon and can be cloned from its context menu.
+- Widget sections are non-nested containers stored with widget configurations.
+  Keep their contents, placement, and collapse state persistent; moving a
+  section moves its contents, while deletion can retain or remove those items.
 - The Calendar widget must not render an icon or header text; do not re-add
   the widget header (icon and title) to Calendar cards.
 - Calendar events come from Sonarr and Radarr widgets or URLs/API keys configured
   directly in the Calendar widget, with an optional iCalendar feed. Preserve
   monthly and agenda views, event limits, timezone and iCalendar display
-  options. Calendar event rows link to release pages using configured href
+  options. Radarr rows identify the release type for the displayed date.
+  Calendar event rows link to release pages using configured href
   base URLs and distinguish Sonarr from Radarr. Calendar requests must keep the
   usual timeout and response-size limits.
 - Keep documented per-service widget options functional in their adapters, not
@@ -91,7 +102,8 @@ Keep the frontend dependency-free and the runtime lightweight.
   and stack widgets below bookmarks on mobile.
 - Keep widget creation in the shared type picker, display-field selection as
   checkboxes capped at four, and drag/drop available over both cards and empty
-  widget-grid space. Tracearr summaries must omit bandwidth metrics.
+  widget-grid space. Tracearr summaries must omit bandwidth metrics; stream
+  rows show the viewer, server, and played percentage as a shaded background.
 - Keep bookmark import/export in **Settings → General**, not in the page header.
 - The BadgerDB viewer/editor is a dedicated `/db` page linked from the bottom
   of **Settings → General**. Keep raw entry edits synchronized with the
@@ -114,7 +126,6 @@ git diff --check
 docker build -t simplemark:test .
 docker run --rm --name simplemark-test \
   -p 2222:8090 \
-  -e HOST_URL=http://localhost:2222 \
   simplemark:test
 ```
 

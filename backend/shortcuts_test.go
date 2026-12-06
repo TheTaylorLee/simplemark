@@ -117,6 +117,36 @@ func TestDeleteShortcutPreservesMixedWidgetOrderAndSides(t *testing.T) {
 	}
 }
 
+func TestWidgetFourthAdditionalPageCanBeCreatedAndReordered(t *testing.T) {
+	oldStore := appStore
+	store, err := openStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	appStore = store
+	t.Cleanup(func() {
+		_ = store.db.Close()
+		appStore = oldStore
+	})
+
+	response := httptest.NewRecorder()
+	widgetConfigsHandler(response, httptest.NewRequest(http.MethodPost, "/api/widgets",
+		strings.NewReader(`{"type":"shortcut","name":"Example","href":"https://example.com","page":4,"width":1,"height":1}`)))
+	if response.Code != http.StatusCreated {
+		t.Fatalf("create widget on page 3: %d %s", response.Code, response.Body.String())
+	}
+	var widget WidgetConfig
+	if err := json.Unmarshal(response.Body.Bytes(), &widget); err != nil {
+		t.Fatal(err)
+	}
+	response = httptest.NewRecorder()
+	widgetReorderHandler(response, httptest.NewRequest(http.MethodPost, "/api/widgets/reorder",
+		strings.NewReader(fmt.Sprintf(`{"page":4,"ids":[%q]}`, widget.ID))))
+	if response.Code != http.StatusOK {
+		t.Fatalf("reorder widgets on page 3: %d %s", response.Code, response.Body.String())
+	}
+}
+
 func TestShortcutIconAndWidgetOrdering(t *testing.T) {
 	var requests atomic.Int32
 	site := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -126,6 +156,7 @@ func TestShortcutIconAndWidgetOrdering(t *testing.T) {
 			fmt.Fprint(w, `<svg xmlns="http://www.w3.org/2000/svg"></svg>`)
 			return
 		}
+
 		fmt.Fprint(w, `<link rel="icon" href="/favicon.svg">`)
 	}))
 	defer site.Close()

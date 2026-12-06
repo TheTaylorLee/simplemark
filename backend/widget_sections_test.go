@@ -1,0 +1,141 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestWidgetSectionPlacementAndDeletion(t *testing.T) {
+	for _, contents := range []string{"keep", "delete"} {
+		t.Run(contents, func(t *testing.T) {
+			oldStore := appStore
+			store, err := openStore(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			appStore = store
+			t.Cleanup(func() {
+				_ = store.db.Close()
+				appStore = oldStore
+			})
+			initial := []WidgetConfig{
+				{ID: "before", Type: "shortcut", Name: "Before", Page: 0, Side: "left", SortOrder: 0},
+				{ID: "section", Type: "section", Name: "Section", Page: 0, Side: "left", SortOrder: 1},
+				{ID: "after", Type: "shortcut", Name: "After", Page: 0, Side: "left", SortOrder: 2},
+				{ID: "child", Type: "shortcut", Name: "Child", Page: 0, Side: "right", SortOrder: 3},
+				{ID: "other", Type: "shortcut", Name: "Other", Page: 1, SortOrder: 0},
+			}
+			if err := appStore.Update(func(state *AppState) error { return saveWidgetConfigs(state, initial) }); err != nil {
+				t.Fatal(err)
+			}
+			move := func(payload string, want int) {
+				t.Helper()
+				response := httptest.NewRecorder()
+				widgetHandler(response, httptest.NewRequest(http.MethodPost, "/api/widgets/move", strings.NewReader(payload)))
+				if response.Code != want {
+					t.Fatalf("move %s: %d %s", payload, response.Code, response.Body.String())
+				}
+			}
+			move(`{"id":"child","page":0,"side":"left","sectionId":"section","position":0}`, http.StatusOK)
+			move(`{"id":"child","page":0,"side":"left","position":0}`, http.StatusOK)
+			move(`{"id":"child","page":0,"side":"left","sectionId":"section","position":0}`, http.StatusOK)
+			move(`{"id":"section","page":0,"side":"left","sectionId":"section","position":0}`, http.StatusBadRequest)
+			move(`{"id":"after","page":1,"side":"","sectionId":"section","position":0}`, http.StatusBadRequest)
+			move(`{"id":"section","page":1,"side":"","position":0}`, http.StatusOK)
+			saved, err := widgetConfigs(appStore.Snapshot())
+			if err != nil {
+				t.Fatal(err)
+			}
+			byID := make(map[string]WidgetConfig)
+			for _, widget := range saved {
+				byID[widget.ID] = widget
+			}
+			if byID["child"].SectionID != "section" || byID["child"].Page != 1 || byID["child"].Side != "" {
+				t.Fatalf("moving section did not move its child: %+v", byID["child"])
+			}
+			if byID["section"].SortOrder >= byID["other"].SortOrder {
+				t.Fatalf("section was not placed before the other item: %+v", saved)
+			}
+			response := httptest.NewRecorder()
+			widgetHandler(response, httptest.NewRequest(http.MethodDelete, "/api/widgets/section", nil))
+			if response.Code != http.StatusBadRequest {
+				t.Fatalf("deletion without a choice: %d", response.Code)
+			}
+			response = httptest.NewRecorder()
+			widgetHandler(response, httptest.NewRequest(http.MethodDelete, "/api/widgets/section?contents="+contents, nil))
+			if response.Code != http.StatusNoContent {
+				t.Fatalf("delete section: %d %s", response.Code, response.Body.String())
+			}
+			saved, err = widgetConfigs(appStore.Snapshot())
+			if err != nil {
+				t.Fatal(err)
+			}
+			byID = make(map[string]WidgetConfig)
+			for _, widget := range saved {
+				byID[widget.ID] = widget
+			}
+			if _, exists := byID["section"]; exists {
+				t.Fatal("section was not deleted")
+			}
+			child, exists := byID["child"]
+			if contents == "delete" && exists {
+				t.Fatal("child was not deleted")
+			}
+			if contents == "keep" && (!exists || child.SectionID != "" || child.Page != 1 || child.SortOrder >= byID["other"].SortOrder) {
+				t.Fatalf("child was not retained at the section's position: %+v", saved)
+			}
+		})
+	}
+}
+
+func TestWidgetSectionPersistenceAndValidation(t *testing.T) {
+	oldStore := appStore
+	store, err := openStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	appStore = store
+	t.Cleanup(func() {
+		_ = store.db.Close()
+		appStore = oldStore
+	})
+	response := httptest.NewRecorder()
+	widgetConfigsHandler(response, httptest.NewRequest(http.MethodPost, "/api/widgets",
+		strings.NewReader(`{"type":"section","name":"Services","page":0,"side":"left","width":4,"height":1,"collapsed":true}`)))
+	if response.Code != http.StatusCreated {
+		t.Fatalf("create section: %d %s", response.Code, response.Body.String())
+	}
+	var section WidgetConfig
+	if err := json.Unmarshal(response.Body.Bytes(), &section); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := widgetConfigs(appStore.Snapshot())
+	if err != nil || len(saved) != 1 || !saved[0].Collapsed || saved[0].Name != "Services" {
+		t.Fatalf("section was not persisted: %+v %v", saved, err)
+	}
+	section.Collapsed = false
+	section.Name = "Renamed"
+	payload, err := json.Marshal(section)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response = httptest.NewRecorder()
+	widgetHandler(response, httptest.NewRequest(http.MethodPut, "/api/widgets/"+section.ID, strings.NewReader(string(payload))))
+	if response.Code != http.StatusOK {
+		t.Fatalf("update section: %d %s", response.Code, response.Body.String())
+	}
+	saved, err = widgetConfigs(appStore.Snapshot())
+	if err != nil || len(saved) != 1 || saved[0].Collapsed || saved[0].Name != "Renamed" {
+		t.Fatalf("section update was not persisted: %+v %v", saved, err)
+	}
+	response = httptest.NewRecorder()
+	body := fmt.Sprintf(`{"type":"shortcut","name":"Link","href":"https://example.com","page":0,"side":"right","sectionId":%q,"width":1,"height":1}`, section.ID)
+	widgetConfigsHandler(response, httptest.NewRequest(http.MethodPost, "/api/widgets", strings.NewReader(body)))
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("accepted section on different side: %d %s", response.Code, response.Body.String())
+	}
+}

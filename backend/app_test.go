@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/dgraph-io/badger/v4"
+	nethtml "golang.org/x/net/html"
 )
 
 func TestRefreshMissingFaviconsStoresDeclaredIcon(t *testing.T) {
@@ -110,14 +111,10 @@ func TestRefreshMissingFaviconsStoresDeclaredIcon(t *testing.T) {
 	}
 }
 
-func TestDefaultSettingsUseHostURLAndProvideSearchSites(t *testing.T) {
-	t.Setenv("HOST_URL", "bookmarks.example.test")
+func TestDefaultSettingsProvideSearchSites(t *testing.T) {
 	state := defaultState()
-	if state.Settings["home_url"] != "http://bookmarks.example.test" {
-		t.Fatalf("unexpected default home URL: %q", state.Settings["home_url"])
-	}
-	if state.Settings["show_home_button"] != "true" {
-		t.Fatalf("home button should be shown by default, got %q", state.Settings["show_home_button"])
+	if state.Settings["widget_pages"] != "0" {
+		t.Fatalf("additional pages should default to zero, got %q", state.Settings["widget_pages"])
 	}
 	if state.Settings["wallpaper_brightness"] != "100" {
 		t.Fatalf("wallpaper brightness should default to 100, got %q", state.Settings["wallpaper_brightness"])
@@ -184,6 +181,177 @@ func TestExportPreservesSingleRootFolder(t *testing.T) {
 	output := strings.Join(exportNodes(state, nil, 1), "\n")
 	if !strings.Contains(output, "<H3>Favorites</H3>") || !strings.Contains(output, `HREF="https://example.com">Example</A>`) {
 		t.Fatalf("export did not retain the root folder and nested bookmark: %s", output)
+	}
+}
+
+func TestFavoritesBarImportExportRoundTrip(t *testing.T) {
+	const input = `<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<DL><p>
+    <DT><H3> fAvOrItEs bAr </H3>
+    <DL><p>
+        <DT><A HREF="https://example.com/">Bar link</A>
+        <DT><H3>Projects</H3>
+        <DL><p>
+            <DT><H3>Favorites Bar</H3>
+            <DL><p><DT><A HREF="https://example.com/nested">Nested link</A></DL><p>
+        </DL><p>
+    </DL><p>
+    <DT><H3>Other favorites</H3>
+    <DL><p>
+        <DT><H3>Archive</H3>
+        <DL><p><DT><A HREF="https://example.com/other">Other link</A></DL><p>
+    </DL><p>
+    <DT><A HREF="https://example.com/root">Root link</A>
+</DL><p>`
+
+	importHTML := func(state *AppState, source string) int {
+		t.Helper()
+		document, err := nethtml.Parse(strings.NewReader(source))
+		if err != nil {
+			t.Fatal(err)
+		}
+		root := findTag(document, "dl")
+		if root == nil {
+			t.Fatal("bookmark list not found")
+		}
+		count, _, _, err := importBookmarkTree(state, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return count
+	}
+	find := func(state AppState, parent *int64, name string) Node {
+		t.Helper()
+		for _, node := range state.Nodes {
+			if sameParent(node.ParentID, parent) && node.Name == name {
+				return node
+			}
+		}
+		t.Fatalf("node %q with parent %v missing: %+v", name, parent, state.Nodes)
+		return Node{}
+	}
+	check := func(state AppState) {
+		t.Helper()
+		find(state, nil, "Bar link")
+		find(state, nil, "Root link")
+		projects := find(state, nil, "Projects")
+		nested := find(state, &projects.ID, "Favorites Bar")
+		find(state, &nested.ID, "Nested link")
+		other := find(state, nil, "Other favorites")
+		archive := find(state, &other.ID, "Archive")
+		find(state, &archive.ID, "Other link")
+		for _, node := range state.Nodes {
+			if node.ParentID == nil && strings.EqualFold(node.Name, "Favorites Bar") {
+				t.Fatalf("unexpected root Favorites Bar folder: %+v", node)
+			}
+		}
+	}
+
+	state := defaultState()
+	if count := importHTML(&state, input); count != 8 {
+		t.Fatalf("expected 8 imported nodes, got %d: %+v", count, state.Nodes)
+	}
+	check(state)
+	importHTML(&state, input)
+	if len(state.Nodes) != 8 {
+		t.Fatalf("reimport duplicated nodes: %+v", state.Nodes)
+	}
+	exported := exportBookmarkHTML(state)
+	document, err := nethtml.Parse(strings.NewReader(exported))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var topFolders []string
+	for node := findTag(document, "dl").FirstChild; node != nil; node = node.NextSibling {
+		if node.Type == nethtml.ElementNode && node.Data == "dt" {
+			if heading := directChild(node, "h3"); heading != nil {
+				topFolders = append(topFolders, textContent(heading))
+			}
+		}
+	}
+	if !reflect.DeepEqual(topFolders, []string{"Favorites Bar", "Other favorites"}) {
+		t.Fatalf("unexpected exported top-level folders %v:\n%s", topFolders, exported)
+	}
+	roundTrip := defaultState()
+	importHTML(&roundTrip, exported)
+	check(roundTrip)
+}
+
+func TestExportFlattensExistingFavoritesBarFolder(t *testing.T) {
+	barID := int64(1)
+	state := defaultState()
+	state.Nodes = map[int64]Node{
+		1: {ID: 1, Kind: "folder", Name: "favorites BAR"},
+		2: {ID: 2, ParentID: &barID, Kind: "bookmark", Name: "Existing", URL: "https://example.com"},
+		3: {ID: 3, Kind: "bookmark", Name: "At root", URL: "https://example.org", SortOrder: 1},
+	}
+	output := exportBookmarkHTML(state)
+	if strings.Count(strings.ToLower(output), "<h3>favorites bar</h3>") != 1 {
+		t.Fatalf("export duplicated the Favorites Bar wrapper:\n%s", output)
+	}
+	document, err := nethtml.Parse(strings.NewReader(output))
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored := defaultState()
+	if _, _, _, err := importBookmarkTree(&restored, findTag(document, "dl")); err != nil {
+		t.Fatal(err)
+	}
+	if len(restored.Nodes) != 2 {
+		t.Fatalf("unexpected restored nodes: %+v", restored.Nodes)
+	}
+	for _, node := range restored.Nodes {
+		if node.Kind != "bookmark" || node.ParentID != nil {
+			t.Fatalf("existing Favorites Bar was not flattened: %+v", node)
+		}
+	}
+}
+
+func TestFavoritesBarImportExportHandlers(t *testing.T) {
+	oldStore := appStore
+	store, err := openStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	appStore = store
+	t.Cleanup(func() {
+		_ = store.db.Close()
+		appStore = oldStore
+	})
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	file, err := form.CreateFormFile("file", "favorites.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = io.WriteString(file, `<DL><p><DT><H3>FAVORITES BAR</H3><DL><p><DT><H3>Work</H3><DL><p></DL><p></DL><p><DT><H3>Other Favorites</H3><DL><p><DT><H3>Archive</H3><DL><p></DL><p></DL><p></DL><p>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/import", &body)
+	request.Header.Set("Content-Type", form.FormDataContentType())
+	response := httptest.NewRecorder()
+	importHandler(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"count":3`) {
+		t.Fatalf("import response: %d %s", response.Code, response.Body.String())
+	}
+	nodes := sortedNodes(store.Snapshot())
+	if len(nodes) != 3 || nodes[0].Name != "Work" || nodes[0].ParentID != nil ||
+		nodes[1].Name != "Other Favorites" || nodes[1].ParentID != nil ||
+		nodes[2].Name != "Archive" || nodes[2].ParentID == nil || *nodes[2].ParentID != nodes[1].ID {
+		t.Fatalf("unexpected imported hierarchy: %+v", nodes)
+	}
+	response = httptest.NewRecorder()
+	exportHandler(response, httptest.NewRequest(http.MethodGet, "/api/export", nil))
+	if response.Code != http.StatusOK || response.Header().Get("Content-Disposition") != `attachment; filename="simplemark-bookmarks.html"` {
+		t.Fatalf("export response: %d %v", response.Code, response.Header())
+	}
+	exported := response.Body.String()
+	if !strings.Contains(exported, "<H3>Favorites Bar</H3>") || !strings.Contains(exported, "<H3>Other Favorites</H3>") {
+		t.Fatalf("export missing browser folders: %s", exported)
 	}
 }
 
@@ -347,6 +515,11 @@ func TestWidgetConfigValidatesTypeSizeEndpointAndFieldLimit(t *testing.T) {
 	if err := validateWidgetConfig(valid); err != nil {
 		t.Fatalf("valid widget was rejected: %v", err)
 	}
+	lastPage := valid
+	lastPage.Page = 4
+	if err := validateWidgetConfig(lastPage); err != nil {
+		t.Fatalf("widget on the fourth additional page was rejected: %v", err)
+	}
 	for width := 1; width <= 4; width++ {
 		for height := 1; height <= 3; height++ {
 			widget := valid
@@ -362,7 +535,7 @@ func TestWidgetConfigValidatesTypeSizeEndpointAndFieldLimit(t *testing.T) {
 		change func(*WidgetConfig)
 	}{
 		{"unknown type", func(widget *WidgetConfig) { widget.Type = "unknown" }},
-		{"invalid page", func(widget *WidgetConfig) { widget.Page = 4 }},
+		{"invalid page", func(widget *WidgetConfig) { widget.Page = 5 }},
 		{"invalid size", func(widget *WidgetConfig) { widget.Width = 5 }},
 		{"invalid height", func(widget *WidgetConfig) { widget.Height = 4 }},
 		{"invalid href", func(widget *WidgetConfig) { widget.Href = "javascript:alert(1)" }},
@@ -1511,6 +1684,46 @@ func TestCalendarLoadsUpcomingSonarrAndRadarrEvents(t *testing.T) {
 		data.Items[1].Href != "https://radarr.example/radarr/movie/example-movie" {
 		t.Fatalf("unexpected source labels or release links: %#v", data.Items)
 	}
+	if data.Items[0].ReleaseType != "" || data.Items[1].ReleaseType != "Digital" {
+		t.Fatalf("unexpected release types: %#v", data.Items)
+	}
+}
+
+func TestCalendarRadarrReleaseTypeMatchesSelectedDate(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `[
+			{"title":"Cinema","inCinemas":"2026-03-15T12:00:00Z","digitalRelease":"2026-04-15T12:00:00Z"},
+			{"title":"Digital","inCinemas":"2026-02-01T12:00:00Z","digitalRelease":"2026-03-20T14:00:00Z"},
+			{"title":"Physical","digitalRelease":"2026-02-01T12:00:00Z","physicalRelease":"2026-04-01T16:00:00Z"},
+			{"title":"Same day","digitalRelease":"2026-05-01T12:00:00Z","physicalRelease":"2026-05-01T12:00:00Z"},
+			{"title":"Outside","inCinemas":"2026-02-01"}
+		]`)
+	}))
+	defer server.Close()
+
+	start := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	items, err := fetchCalendarServiceEvents(context.Background(), WidgetConfig{
+		Type: "radarr", Options: map[string]string{"endpoint": server.URL, "api_key": "test-key"},
+	}, start, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []struct{ title, date, releaseType, eventTime string }{
+		{"Cinema", "20260315", "Cinema", "2026-03-15T12:00:00Z"},
+		{"Digital", "20260320", "Digital", "2026-03-20T14:00:00Z"},
+		{"Physical", "20260401", "Physical", "2026-04-01T16:00:00Z"},
+		{"Same day", "20260501", "Digital / Physical", "2026-05-01T12:00:00Z"},
+	}
+	if len(items) != len(want) {
+		t.Fatalf("unexpected Radarr events: %#v", items)
+	}
+	for i, expected := range want {
+		if items[i].Value != expected.title || items[i].Label != expected.date ||
+			items[i].ReleaseType != expected.releaseType || items[i].Time != expected.eventTime {
+			t.Errorf("event %d = %#v, want %+v", i, items[i], expected)
+		}
+	}
 }
 
 func TestCalendarLoadsReleasesFromDirectSonarrAndRadarrSettings(t *testing.T) {
@@ -1697,12 +1910,14 @@ func TestSettingsEndpointsDoNotReturnWidgetConfigurations(t *testing.T) {
 	})
 	if err := appStore.Update(func(state *AppState) error {
 		state.Settings[widgetSettingsKey] = `[{"options":{"api_key":"never-return-this"}}]`
+		state.Settings["home_url"] = "https://legacy.example"
+		state.Settings["show_home_button"] = "false"
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	for _, method := range []string{http.MethodGet, http.MethodPut} {
-		body := strings.NewReader(`{"widget_pages":"1","widget_icon_style":"light","widget_font_size":"16","show_home_button":"false","wallpaper_brightness":"125"}`)
+		body := strings.NewReader(`{"widget_pages":"4","widget_icon_style":"light","widget_font_size":"16","home_url":"https://changed.example","show_home_button":"true","wallpaper_brightness":"125"}`)
 		response := httptest.NewRecorder()
 		settingsHandler(response, httptest.NewRequest(method, "/api/settings", body))
 		if response.Code != http.StatusOK {
@@ -1711,20 +1926,31 @@ func TestSettingsEndpointsDoNotReturnWidgetConfigurations(t *testing.T) {
 		if strings.Contains(response.Body.String(), "never-return-this") || strings.Contains(response.Body.String(), widgetSettingsKey) {
 			t.Fatalf("%s settings response exposed widget configuration", method)
 		}
+		if strings.Contains(response.Body.String(), "home_url") || strings.Contains(response.Body.String(), "show_home_button") {
+			t.Fatalf("%s settings response exposed obsolete home settings", method)
+		}
 		if method == http.MethodPut && !strings.Contains(response.Body.String(), `"widget_icon_style":"light"`) {
 			t.Fatalf("settings response did not return selected widget icon style: %s", response.Body.String())
 		}
 		if method == http.MethodPut && !strings.Contains(response.Body.String(), `"widget_font_size":"16"`) {
 			t.Fatalf("settings response did not return selected widget font size: %s", response.Body.String())
 		}
-		if method == http.MethodPut && !strings.Contains(response.Body.String(), `"show_home_button":"false"`) {
-			t.Fatalf("settings response did not return home-button visibility: %s", response.Body.String())
+		if method == http.MethodPut && !strings.Contains(response.Body.String(), `"widget_pages":"4"`) {
+			t.Fatalf("settings response did not return four additional pages: %s", response.Body.String())
 		}
 		if method == http.MethodPut && !strings.Contains(response.Body.String(), `"wallpaper_brightness":"125"`) {
 			t.Fatalf("settings response did not return wallpaper brightness: %s", response.Body.String())
 		}
 	}
+	if appStore.Snapshot().Settings["home_url"] != "https://legacy.example" || appStore.Snapshot().Settings["show_home_button"] != "false" {
+		t.Fatal("obsolete home settings should not be updated")
+	}
 	response := httptest.NewRecorder()
+	settingsHandler(response, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"widget_pages":"5"}`)))
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("out-of-range page count returned %d, want %d", response.Code, http.StatusBadRequest)
+	}
+	response = httptest.NewRecorder()
 	settingsHandler(response, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"wallpaper_brightness":"201"}`)))
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("out-of-range wallpaper brightness returned %d, want %d", response.Code, http.StatusBadRequest)
