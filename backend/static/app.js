@@ -2228,6 +2228,7 @@ function openWidgetDialog(type, widget = null, page = pendingWidgetPage, clone =
 }
 
 $("#add-button").onclick = () => $("#add-menu-dialog").showModal();
+$("#add-menu-button").onclick = () => $("#add-menu-dialog").showModal();
 $("#add-bookmark-choice").onclick = () => {
   $("#add-menu-dialog").close();
   openNodeDialog(null, null, false, "bookmark");

@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Simplemark</title>
   <link id="page-icon" rel="icon" href="/static/default-icon.svg?v=2">
-  <link rel="stylesheet" href="/static/app.css?v=30">
+  <link rel="stylesheet" href="/static/app.css?v=31">
 </head>
 <body>
   <header class="topbar">
@@ -20,17 +20,20 @@
       <button id="clear-search" aria-label="Clear search" title="Clear search" hidden>&times;</button>
       <div id="search-site-row" class="search-site-row" aria-label="Search other sites" hidden></div>
     </div>
-    <div class="actions">
+    <div class="header-actions">
       <button id="add-button" type="button" aria-label="Add item" title="Add item">
         <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
           <path d="M12 4.5v15M4.5 12h15"/>
         </svg>
       </button>
-      <button id="settings-button" title="Settings">Settings</button>
+      <button id="mobile-actions-button" type="button" aria-label="Open actions menu" aria-controls="header-actions-menu" aria-expanded="false" title="Actions">
+        <span aria-hidden="true">&#8942;</span>
+      </button>
+      <div id="header-actions-menu" class="actions">
+        <button id="add-menu-button" type="button">Add item</button>
+        <button id="settings-button" type="button">Settings</button>
+      </div>
     </div>
-    <button id="mobile-actions-button" type="button" aria-label="Open actions menu" aria-expanded="false" title="Actions">
-      <span aria-hidden="true">&#8942;</span>
-    </button>
   </header>
   <main id="dashboard-shell">
     <section id="bookmark-panel" class="dashboard-panel" aria-label="Bookmarks">
@@ -285,6 +288,6 @@
     </svg>
   </button>
   <script src="/static/password-peek.js?v=1"></script>
-  <script src="/static/app.js?v=28"></script>
+  <script src="/static/app.js?v=29"></script>
 </body>
 </html>

@@ -109,3 +109,58 @@ test("Tracearr shows no empty-state text while preserving errors and summaries",
   renderWidgetValues(target, {});
   assert.equal(target.textContent, "No fields configured.");
 });
+
+test("header actions open settings and add dialogs and close the menu", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const start = source.indexOf('$("#settings-button").onclick');
+  const end = source.indexOf("async function openSettings()", start);
+  const addStart = source.indexOf('$("#add-button").onclick');
+  const addEnd = source.indexOf('$("#add-bookmark-choice").onclick', addStart);
+  assert.ok(start >= 0 && end > start && addStart >= 0 && addEnd > addStart);
+
+  const elements = Object.fromEntries([
+    "#settings-button", "#mobile-actions-button", ".actions",
+    "#add-button", "#add-menu-button", "#settings-dialog", "#add-menu-dialog",
+  ].map(selector => [selector, new Element()]));
+  const openClasses = new Set();
+  elements[".actions"].classList = {
+    toggle(name) {
+      if (openClasses.has(name)) { openClasses.delete(name); return false; }
+      openClasses.add(name);
+      return true;
+    },
+    remove(name) { openClasses.delete(name); },
+  };
+  const actionButtons = [elements["#add-menu-button"], elements["#settings-button"]];
+  elements[".actions"].querySelectorAll = () => actionButtons;
+  for (const button of actionButtons) button.addEventListener = (_, handler) => { button.closeMenu = handler; };
+  let documentClick;
+  let settingsOpened = 0;
+  let addOpened = 0;
+  elements["#settings-dialog"].showModal = () => { settingsOpened++; };
+  elements["#add-menu-dialog"].showModal = () => { addOpened++; };
+  const context = {
+    $: selector => elements[selector],
+    document: { addEventListener: (_, handler) => { documentClick = handler; } },
+    openSettings: async () => {},
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end) + source.slice(addStart, addEnd), context);
+
+  const toggle = () => elements["#mobile-actions-button"].onclick({ stopPropagation() {} });
+  toggle();
+  assert.equal(elements["#mobile-actions-button"].attributes["aria-expanded"], "true");
+  await elements["#settings-button"].onclick();
+  elements["#settings-button"].closeMenu();
+  assert.equal(settingsOpened, 1);
+  assert.equal(elements["#mobile-actions-button"].attributes["aria-expanded"], "false");
+  elements["#add-button"].onclick();
+  toggle();
+  elements["#add-menu-button"].onclick();
+  elements["#add-menu-button"].closeMenu();
+  assert.equal(addOpened, 2);
+  assert.equal(openClasses.has("is-open"), false);
+  toggle();
+  documentClick({ target: { closest: () => null } });
+  assert.equal(elements["#mobile-actions-button"].attributes["aria-expanded"], "false");
+});
