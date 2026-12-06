@@ -38,13 +38,6 @@ docker compose pull
 docker compose up -d
 ```
 
-Open [http://localhost:8090](http://localhost:8090). Check the service with:
-
-```sh
-docker compose ps
-docker compose logs -f simplemark
-```
-
 If authentication prevents access, this recovery command disables login and
 clears the configured username and password hash without changing bookmarks,
 widgets, or other settings:
@@ -52,16 +45,6 @@ widgets, or other settings:
 ```sh
 docker kill --signal=USR1 simplemark
 ```
-
-To update to the latest published image:
-
-```sh
-docker compose pull
-docker compose up -d
-```
-
-The app itself serves HTTP only. The home button returns to the main page and
-appears when at least one additional page is enabled.
 
 ## Build and run from source
 
@@ -72,10 +55,6 @@ docker run --rm --name simplemark-test \
   -v "$PWD/data:/data" \
   simplemark:test
 ```
-
-Open [http://localhost:2222](http://localhost:2222). Port `2222` avoids
-conflicting with a production container on `8090`. The runtime is a single
-Alpine-based container; the multi-stage build compiles a static Go server.
 
 ## Persistent data and backups
 
@@ -90,30 +69,6 @@ data/
 ├── search-icons/ # cached search-site favicons
 └── widget-icons/ # cached themed service icons and shortcut favicons
 ```
-
-Keep the directory when replacing or upgrading the container. Under
-**Settings → General**, use **Export full backup** to download a ZIP containing
-all database records and data files, including bookmarks, shortcuts, widgets,
-backgrounds, icons, and service API credentials. Website login settings and
-password hashes are excluded. The ZIP is **not encrypted**; store and transfer
-it securely.
-
-Use **Restore full backup** on another instance to replace its application
-data with a trusted ZIP. Its existing website login remains unchanged. Restore is
-limited to 512 MiB compressed and uncompressed, 20,000 archive entries, and a
-64 MiB JSON database; Badger transaction limits may impose a lower effective
-database limit. Stop other processes from modifying the data directory during
-backup or restore. If a restore fails to roll back filesystem changes, the
-error identifies the directory containing the original files. If the process
-stops during a restore, startup halts and reports the staging directory; inspect
-its `old/` files and recover the data before removing that directory and
-restarting. Bookmark-only HTML import/export remains available separately in
-**Settings → General**. A top-level Edge **Favorites Bar** is imported into
-the application root (case-insensitively); exports recreate that folder and
-keep a top-level **Other Favorites** folder separate.
-The same settings tab has a confirmed **Delete all bookmarks** action that
-removes bookmarks, folders, and their cached favicons without changing other
-application data.
 
 ## Chromium bookmark sync extension
 
@@ -131,21 +86,3 @@ three actions:
   all Simplemark bookmarks and folders with them.
 - **Back up browser bookmarks** downloads a Netscape HTML backup.
 - **Back up Simplemark bookmarks** downloads a Netscape HTML backup.
-
-Sync is one-way, from the browser to Simplemark. In the default merge mode it
-matches existing items by folder and name, updates matching bookmark URLs, and
-adds missing items; a matching item of a different type is replaced. Imported
-items follow the browser's order; unmatched Simplemark items remain after them.
-Replace mode discards all existing bookmarks, folders, and folder icons, then
-imports the browser tree in order, including duplicate names. It cannot be
-undone and starts without a confirmation popup, so download a Simplemark backup
-first. Both modes skip bookmarks with unsupported URLs (such as JavaScript
-bookmarklets) and report the number skipped. Replacement requires an updated
-Simplemark server. Both modes ask for access to the configured site.
-Chromium grants site access by host, not by port.
-
-For an authenticated Simplemark instance, sign in to it in the browser first.
-If the extension receives an authentication response, it opens the login page;
-sign in there and retry. The extension uses the browser's existing Simplemark
-session and does not store passwords. The extension transfers bookmarks using
-Simplemark's Netscape HTML import/export endpoints.
