@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Simplemark</title>
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <main>
+      <h1>Simplemark</h1>
+      <label for="instance-url">Simplemark webpage URL</label>
+      <input id="instance-url" type="url" placeholder="https://bookmarks.example.com/" autocomplete="url">
+      <p class="hint">The extension asks permission for this site when you sync.</p>
+      <label for="sync-mode">Sync mode</label>
+      <select id="sync-mode">
+        <option value="merge">Merge into Simplemark</option>
+        <option value="replace">Replace all Simplemark bookmarks</option>
+      </select>
+      <p class="warning">Replace permanently removes existing Simplemark bookmarks, folders, and folder icons without further confirmation. Back up Simplemark first.</p>
+      <div class="actions">
+        <button id="sync-import" type="button">Sync import<small>Browser to Simplemark</small></button>
+        <button id="backup-browser" type="button">Back up browser bookmarks<small>Download Netscape HTML</small></button>
+        <button id="backup-simplemark" type="button">Back up Simplemark bookmarks<small>Download Netscape HTML</small></button>
+      </div>
+      <p id="status" role="status" aria-live="polite"></p>
+      <p class="hint">For protected instances, sign in to Simplemark in the browser. The extension uses that session and never stores your password.</p>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>

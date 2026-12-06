@@ -111,3 +111,41 @@ restarting. Bookmark-only HTML import/export remains available separately in
 **Settings → General**. A top-level Edge **Favorites Bar** is imported into
 the application root (case-insensitively); exports recreate that folder and
 keep a top-level **Other Favorites** folder separate.
+The same settings tab has a confirmed **Delete all bookmarks** action that
+removes bookmarks, folders, and their cached favicons without changing other
+application data.
+
+## Chromium bookmark sync extension
+
+The unpacked extension in [`browser-extension/`](browser-extension/) syncs
+bookmarks between Chrome or Edge and a Simplemark instance. In Chrome, open
+`chrome://extensions`; in Edge, open `edge://extensions`. Enable **Developer
+mode**, choose **Load unpacked**, and select this repository's
+`browser-extension` folder. Pin **Simplemark** if you want it on
+the toolbar.
+
+Open the extension, enter the Simplemark webpage URL, and choose one of its
+three actions:
+
+- **Sync import** either merges browser bookmarks into Simplemark or replaces
+  all Simplemark bookmarks and folders with them.
+- **Back up browser bookmarks** downloads a Netscape HTML backup.
+- **Back up Simplemark bookmarks** downloads a Netscape HTML backup.
+
+Sync is one-way, from the browser to Simplemark. In the default merge mode it
+matches existing items by folder and name, updates matching bookmark URLs, and
+adds missing items; a matching item of a different type is replaced. Imported
+items follow the browser's order; unmatched Simplemark items remain after them.
+Replace mode discards all existing bookmarks, folders, and folder icons, then
+imports the browser tree in order, including duplicate names. It cannot be
+undone and starts without a confirmation popup, so download a Simplemark backup
+first. Both modes skip bookmarks with unsupported URLs (such as JavaScript
+bookmarklets) and report the number skipped. Replacement requires an updated
+Simplemark server. Both modes ask for access to the configured site.
+Chromium grants site access by host, not by port.
+
+For an authenticated Simplemark instance, sign in to it in the browser first.
+If the extension receives an authentication response, it opens the login page;
+sign in there and retry. The extension uses the browser's existing Simplemark
+session and does not store passwords. The extension transfers bookmarks using
+Simplemark's Netscape HTML import/export endpoints.
