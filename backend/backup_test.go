@@ -284,7 +284,7 @@ func TestRestoreRollsBackFilesWhenMoveFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	err, rollbackFailed := restoreBackupData(backupDatabase{Version: backupVersion, Entries: []backupEntry{
-		{Key: []byte("setting:home_url"), Value: []byte("https://changed.example")},
+		{Key: []byte("setting:background_color"), Value: []byte("#abcdef")},
 	}}, assets, old, "")
 	if err == nil || rollbackFailed {
 		t.Fatalf("expected a successful rollback after move failure, got %v, rollback failed: %v", err, rollbackFailed)
@@ -295,7 +295,7 @@ func TestRestoreRollsBackFilesWhenMoveFails(t *testing.T) {
 			t.Fatalf("original %s not restored: %q, %v", name, content, err)
 		}
 	}
-	if appStore.Snapshot().Settings["home_url"] == "https://changed.example" {
+	if appStore.Snapshot().Settings["background_color"] == "#abcdef" {
 		t.Fatal("database changed despite failed restore")
 	}
 }

@@ -110,14 +110,10 @@ func TestRefreshMissingFaviconsStoresDeclaredIcon(t *testing.T) {
 	}
 }
 
-func TestDefaultSettingsUseHostURLAndProvideSearchSites(t *testing.T) {
-	t.Setenv("HOST_URL", "bookmarks.example.test")
+func TestDefaultSettingsProvideSearchSites(t *testing.T) {
 	state := defaultState()
-	if state.Settings["home_url"] != "http://bookmarks.example.test" {
-		t.Fatalf("unexpected default home URL: %q", state.Settings["home_url"])
-	}
-	if state.Settings["show_home_button"] != "true" {
-		t.Fatalf("home button should be shown by default, got %q", state.Settings["show_home_button"])
+	if state.Settings["widget_pages"] != "0" {
+		t.Fatalf("additional pages should default to zero, got %q", state.Settings["widget_pages"])
 	}
 	if state.Settings["wallpaper_brightness"] != "100" {
 		t.Fatalf("wallpaper brightness should default to 100, got %q", state.Settings["wallpaper_brightness"])
@@ -347,6 +343,11 @@ func TestWidgetConfigValidatesTypeSizeEndpointAndFieldLimit(t *testing.T) {
 	if err := validateWidgetConfig(valid); err != nil {
 		t.Fatalf("valid widget was rejected: %v", err)
 	}
+	lastPage := valid
+	lastPage.Page = 4
+	if err := validateWidgetConfig(lastPage); err != nil {
+		t.Fatalf("widget on the fourth additional page was rejected: %v", err)
+	}
 	for width := 1; width <= 4; width++ {
 		for height := 1; height <= 3; height++ {
 			widget := valid
@@ -362,7 +363,7 @@ func TestWidgetConfigValidatesTypeSizeEndpointAndFieldLimit(t *testing.T) {
 		change func(*WidgetConfig)
 	}{
 		{"unknown type", func(widget *WidgetConfig) { widget.Type = "unknown" }},
-		{"invalid page", func(widget *WidgetConfig) { widget.Page = 4 }},
+		{"invalid page", func(widget *WidgetConfig) { widget.Page = 5 }},
 		{"invalid size", func(widget *WidgetConfig) { widget.Width = 5 }},
 		{"invalid height", func(widget *WidgetConfig) { widget.Height = 4 }},
 		{"invalid href", func(widget *WidgetConfig) { widget.Href = "javascript:alert(1)" }},
@@ -1511,6 +1512,46 @@ func TestCalendarLoadsUpcomingSonarrAndRadarrEvents(t *testing.T) {
 		data.Items[1].Href != "https://radarr.example/radarr/movie/example-movie" {
 		t.Fatalf("unexpected source labels or release links: %#v", data.Items)
 	}
+	if data.Items[0].ReleaseType != "" || data.Items[1].ReleaseType != "Digital" {
+		t.Fatalf("unexpected release types: %#v", data.Items)
+	}
+}
+
+func TestCalendarRadarrReleaseTypeMatchesSelectedDate(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `[
+			{"title":"Cinema","inCinemas":"2026-03-15T12:00:00Z","digitalRelease":"2026-04-15T12:00:00Z"},
+			{"title":"Digital","inCinemas":"2026-02-01T12:00:00Z","digitalRelease":"2026-03-20T14:00:00Z"},
+			{"title":"Physical","digitalRelease":"2026-02-01T12:00:00Z","physicalRelease":"2026-04-01T16:00:00Z"},
+			{"title":"Same day","digitalRelease":"2026-05-01T12:00:00Z","physicalRelease":"2026-05-01T12:00:00Z"},
+			{"title":"Outside","inCinemas":"2026-02-01"}
+		]`)
+	}))
+	defer server.Close()
+
+	start := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	items, err := fetchCalendarServiceEvents(context.Background(), WidgetConfig{
+		Type: "radarr", Options: map[string]string{"endpoint": server.URL, "api_key": "test-key"},
+	}, start, end)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []struct{ title, date, releaseType, eventTime string }{
+		{"Cinema", "20260315", "Cinema", "2026-03-15T12:00:00Z"},
+		{"Digital", "20260320", "Digital", "2026-03-20T14:00:00Z"},
+		{"Physical", "20260401", "Physical", "2026-04-01T16:00:00Z"},
+		{"Same day", "20260501", "Digital / Physical", "2026-05-01T12:00:00Z"},
+	}
+	if len(items) != len(want) {
+		t.Fatalf("unexpected Radarr events: %#v", items)
+	}
+	for i, expected := range want {
+		if items[i].Value != expected.title || items[i].Label != expected.date ||
+			items[i].ReleaseType != expected.releaseType || items[i].Time != expected.eventTime {
+			t.Errorf("event %d = %#v, want %+v", i, items[i], expected)
+		}
+	}
 }
 
 func TestCalendarLoadsReleasesFromDirectSonarrAndRadarrSettings(t *testing.T) {
@@ -1697,12 +1738,14 @@ func TestSettingsEndpointsDoNotReturnWidgetConfigurations(t *testing.T) {
 	})
 	if err := appStore.Update(func(state *AppState) error {
 		state.Settings[widgetSettingsKey] = `[{"options":{"api_key":"never-return-this"}}]`
+		state.Settings["home_url"] = "https://legacy.example"
+		state.Settings["show_home_button"] = "false"
 		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}
 	for _, method := range []string{http.MethodGet, http.MethodPut} {
-		body := strings.NewReader(`{"widget_pages":"1","widget_icon_style":"light","widget_font_size":"16","show_home_button":"false","wallpaper_brightness":"125"}`)
+		body := strings.NewReader(`{"widget_pages":"4","widget_icon_style":"light","widget_font_size":"16","home_url":"https://changed.example","show_home_button":"true","wallpaper_brightness":"125"}`)
 		response := httptest.NewRecorder()
 		settingsHandler(response, httptest.NewRequest(method, "/api/settings", body))
 		if response.Code != http.StatusOK {
@@ -1711,20 +1754,31 @@ func TestSettingsEndpointsDoNotReturnWidgetConfigurations(t *testing.T) {
 		if strings.Contains(response.Body.String(), "never-return-this") || strings.Contains(response.Body.String(), widgetSettingsKey) {
 			t.Fatalf("%s settings response exposed widget configuration", method)
 		}
+		if strings.Contains(response.Body.String(), "home_url") || strings.Contains(response.Body.String(), "show_home_button") {
+			t.Fatalf("%s settings response exposed obsolete home settings", method)
+		}
 		if method == http.MethodPut && !strings.Contains(response.Body.String(), `"widget_icon_style":"light"`) {
 			t.Fatalf("settings response did not return selected widget icon style: %s", response.Body.String())
 		}
 		if method == http.MethodPut && !strings.Contains(response.Body.String(), `"widget_font_size":"16"`) {
 			t.Fatalf("settings response did not return selected widget font size: %s", response.Body.String())
 		}
-		if method == http.MethodPut && !strings.Contains(response.Body.String(), `"show_home_button":"false"`) {
-			t.Fatalf("settings response did not return home-button visibility: %s", response.Body.String())
+		if method == http.MethodPut && !strings.Contains(response.Body.String(), `"widget_pages":"4"`) {
+			t.Fatalf("settings response did not return four additional pages: %s", response.Body.String())
 		}
 		if method == http.MethodPut && !strings.Contains(response.Body.String(), `"wallpaper_brightness":"125"`) {
 			t.Fatalf("settings response did not return wallpaper brightness: %s", response.Body.String())
 		}
 	}
+	if appStore.Snapshot().Settings["home_url"] != "https://legacy.example" || appStore.Snapshot().Settings["show_home_button"] != "false" {
+		t.Fatal("obsolete home settings should not be updated")
+	}
 	response := httptest.NewRecorder()
+	settingsHandler(response, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"widget_pages":"5"}`)))
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("out-of-range page count returned %d, want %d", response.Code, http.StatusBadRequest)
+	}
+	response = httptest.NewRecorder()
 	settingsHandler(response, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"wallpaper_brightness":"201"}`)))
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("out-of-range wallpaper brightness returned %d, want %d", response.Code, http.StatusBadRequest)

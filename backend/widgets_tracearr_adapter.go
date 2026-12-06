@@ -43,10 +43,14 @@ func fetchTracearrWidgetData(ctx context.Context, widget WidgetConfig) (WidgetDa
 
 	var response struct {
 		Data []struct {
-			MediaType  string `json:"mediaType"`
-			MediaTitle string `json:"mediaTitle"`
-			ShowTitle  string `json:"showTitle"`
-			State      string `json:"state"`
+			MediaType  string  `json:"mediaType"`
+			MediaTitle string  `json:"mediaTitle"`
+			ShowTitle  string  `json:"showTitle"`
+			State      string  `json:"state"`
+			Username   string  `json:"username"`
+			ServerName string  `json:"serverName"`
+			ProgressMs float64 `json:"progressMs"`
+			DurationMs float64 `json:"durationMs"`
 		} `json:"data"`
 		Summary struct {
 			Total       int `json:"total"`
@@ -76,7 +80,21 @@ func fetchTracearrWidgetData(ctx context.Context, widget WidgetConfig) (WidgetDa
 			if label == "" {
 				label = "Playing"
 			}
-			items = append(items, WidgetValue{Label: label, Value: title})
+			username := strings.TrimSpace(stream.Username)
+			if username == "" {
+				username = "Unknown user"
+			}
+			server := strings.TrimSpace(stream.ServerName)
+			if server == "" {
+				server = "Unknown server"
+			}
+			var progress float64
+			if stream.DurationMs > 0 {
+				progress = max(0, min(100, stream.ProgressMs/stream.DurationMs*100))
+			}
+			items = append(items, WidgetValue{
+				Label: label, Value: title, Additional: username + " · " + server, Progress: progress,
+			})
 		}
 	}
 	if widget.Options["view"] != "summary" && widget.Options["view"] != "both" {

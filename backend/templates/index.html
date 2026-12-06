@@ -5,11 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Simplemark</title>
   <link id="page-icon" rel="icon" href="/static/default-icon.svg?v=2">
-  <link rel="stylesheet" href="/static/app.css?v=22">
+  <link rel="stylesheet" href="/static/app.css?v=24">
 </head>
 <body>
   <header class="topbar">
-    <a id="home-button" class="home-button" aria-label="Home" title="Home" href="/" target="_blank" rel="noopener">
+    <a id="home-button" class="home-button" aria-label="Home" title="Home" href="/" hidden>
       <svg class="home-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
         <path d="m3 10.5 9-7.25 9 7.25M5.5 9v11h13V9M9.5 20v-6h5v6"/>
       </svg>
@@ -112,9 +112,7 @@
       </nav>
       <div id="general-settings-panel" class="settings-panel" role="tabpanel">
         <section>
-          <h3>Navigation</h3>
-          <label>Home button URL<input id="home-url" type="url" required></label>
-          <label class="settings-checkbox"><input id="show-home-button" type="checkbox">Show home button</label>
+          <h3>Bookmarks</h3>
           <button type="button" id="open-import-export-settings">Import / Export bookmarks</button>
         </section>
         <section>
@@ -207,9 +205,10 @@
               <option value="1">1 page</option>
               <option value="2">2 pages</option>
               <option value="3">3 pages</option>
+              <option value="4">4 pages</option>
             </select>
           </label>
-          <p class="settings-help">Page shortcuts: Alt+0 for the main page, Alt+1 through Alt+3 for enabled pages. Shortcuts are inactive while typing.</p>
+          <p class="settings-help">Page shortcuts: Alt+Home for the main page, Alt+0 through Alt+3 for enabled pages. Shortcuts are inactive while typing.</p>
           <label>Widget icon style
             <select id="widget-icon-style">
               <option value="colored">Colored</option>
@@ -260,6 +259,6 @@
     </svg>
   </button>
   <script src="/static/password-peek.js?v=1"></script>
-  <script src="/static/app.js?v=22"></script>
+  <script src="/static/app.js?v=24"></script>
 </body>
 </html>

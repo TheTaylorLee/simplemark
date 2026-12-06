@@ -465,6 +465,8 @@ func verifyAuthenticationPassword(storedHash, password string) bool {
 
 func publicSettings(settings Settings) Settings {
 	delete(settings, widgetSettingsKey)
+	delete(settings, "home_url")
+	delete(settings, "show_home_button")
 	passwordConfigured := settings["auth_password_hash"] != ""
 	delete(settings, "auth_password_hash")
 	settings["auth_password_configured"] = strconv.FormatBool(passwordConfigured)

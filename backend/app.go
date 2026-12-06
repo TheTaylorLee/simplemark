@@ -80,10 +80,6 @@ func env(key, fallback string) string {
 }
 
 func defaultState() AppState {
-	hostURL := strings.TrimSpace(env("HOST_URL", "http://localhost:8090"))
-	if !strings.Contains(hostURL, "://") {
-		hostURL = "http://" + hostURL
-	}
 	return AppState{
 		Nodes:  make(map[int64]Node),
 		NextID: 1,
@@ -92,7 +88,7 @@ func defaultState() AppState {
 			"background_opacity": "100", "wallpaper_brightness": "100", "glass_enabled": "true", "glass_blur": "16",
 			"glass_color": "#1f2937", "glass_opacity": "55", "bookmark_text_color": "#ffffff",
 			"folder_text_color": "#ffffff", "default_icon": "", "web_icon": "",
-			"home_url": hostURL, "show_home_button": "true", "search_sites": defaultSearchSites,
+			"search_sites": defaultSearchSites,
 			"widget_pages": "0", "widget_icon_style": "colored", "widget_font_size": "15",
 			"auth_enabled": "false", "auth_username": "", "auth_password_hash": "",
 		},
@@ -1310,14 +1306,6 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 			delete(input, key)
 		}
 	}
-	if homeURL, exists := input["home_url"]; exists && !validBookmarkURL(homeURL) {
-		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Home URL must be an absolute HTTP or HTTPS URL"})
-		return
-	}
-	if showHomeButton, exists := input["show_home_button"]; exists && showHomeButton != "true" && showHomeButton != "false" {
-		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Show home button must be true or false"})
-		return
-	}
 	if brightness, exists := input["wallpaper_brightness"]; exists {
 		value, err := strconv.Atoi(brightness)
 		if err != nil || value < 0 || value > 200 {
@@ -1341,8 +1329,8 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if pages, exists := input["widget_pages"]; exists {
 		count, err := strconv.Atoi(pages)
-		if err != nil || count < 0 || count > 3 {
-			jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Additional widget pages must be between 0 and 3"})
+		if err != nil || count < 0 || count > maxWidgetPage {
+			jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Additional widget pages must be between 0 and 4"})
 			return
 		}
 		input["widget_pages"] = strconv.Itoa(count)
@@ -1364,7 +1352,7 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 		"background_opacity": true, "wallpaper_brightness": true, "glass_enabled": true, "glass_blur": true,
 		"glass_color": true, "glass_opacity": true, "bookmark_text_color": true,
 		"folder_text_color": true, "default_icon": true, "web_icon": true,
-		"home_url": true, "show_home_button": true, "search_sites": true, "widget_pages": true,
+		"search_sites": true, "widget_pages": true,
 		"widget_icon_style": true, "widget_font_size": true,
 	}
 	authChanged := false

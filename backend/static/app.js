@@ -60,8 +60,6 @@ function applySettings() {
   document.body.classList.toggle("custom-background", useImage);
   if (useImage) document.body.style.setProperty("--page-image", `url("/backgrounds/${encodeURIComponent(settings.background)}")`);
   $("#page-icon").href = settings.web_icon || BUILTIN_ICON_URL;
-  $("#home-button").href = settings.home_url || "/";
-  $("#home-button").hidden = settings.show_home_button === "false";
   $("#logout-button").hidden = settings.auth_enabled !== "true";
   for (const panel of document.querySelectorAll(".dashboard-panel")) {
     panel.classList.toggle("no-glass", settings.glass_enabled !== "true");
@@ -122,49 +120,66 @@ function render() {
 
 function renderWidgetPages() {
   const nav = $("#widget-page-nav");
+  const home = $("#home-button");
   nav.replaceChildren();
-  const pageCount = Math.max(0, Math.min(3, Number(settings.widget_pages || 0)));
+  const pageCount = Math.max(0, Math.min(4, Number(settings.widget_pages || 0)));
   if (activeWidgetPage > pageCount) activeWidgetPage = 0;
+  home.hidden = pageCount === 0;
   nav.hidden = pageCount === 0;
   const isMainPage = activeWidgetPage === 0;
+  if (isMainPage) home.setAttribute("aria-current", "page");
+  else home.removeAttribute("aria-current");
   $("#bookmark-panel").hidden = !isMainPage;
   $("#left-widget-panel").hidden = !isMainPage;
   $("#right-widget-panel").hidden = !isMainPage;
   $("#page-widget-panel").hidden = isMainPage;
   $("#dashboard-shell").classList.toggle("widget-page-active", activeWidgetPage > 0);
   if (nav.hidden) return;
-  for (let page = 0; page <= pageCount; page += 1) {
+  for (let page = 1; page <= pageCount; page += 1) {
     const button = document.createElement("button");
     button.type = "button";
-    button.textContent = String(page);
-    button.setAttribute("aria-label", page === 0 ? "Main page" : `Widget page ${page}`);
+    button.textContent = String(page - 1);
+    button.setAttribute("aria-label", `Widget page ${page - 1}`);
     button.setAttribute("aria-current", String(activeWidgetPage === page));
     button.onclick = () => {
       activeWidgetPage = page;
       render();
     };
-    button.addEventListener("dragover", event => {
-      if (!draggedWidgetId) return;
-      event.preventDefault();
-      button.classList.add("widget-page-drop-target");
-    });
-    button.addEventListener("dragleave", () => button.classList.remove("widget-page-drop-target"));
-    button.addEventListener("drop", async event => {
-      event.preventDefault();
-      event.stopPropagation();
-      button.classList.remove("widget-page-drop-target");
-      if (draggedWidgetId) await moveWidgetToPosition(draggedWidgetId, page, 0, page === 0 ? "left" : "");
-    });
+    bindWidgetPageDropTarget(button, page);
     nav.appendChild(button);
   }
 }
+
+function bindWidgetPageDropTarget(target, page) {
+  target.addEventListener("dragover", event => {
+    if (!draggedWidgetId) return;
+    event.preventDefault();
+    target.classList.add("widget-page-drop-target");
+  });
+  target.addEventListener("dragleave", () => target.classList.remove("widget-page-drop-target"));
+  target.addEventListener("drop", async event => {
+    event.preventDefault();
+    event.stopPropagation();
+    target.classList.remove("widget-page-drop-target");
+    if (draggedWidgetId) await moveWidgetToPosition(draggedWidgetId, page, 0, page === 0 ? "left" : "");
+  });
+}
+
+const homeButton = $("#home-button");
+bindWidgetPageDropTarget(homeButton, 0);
+homeButton.onclick = event => {
+  if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
+  event.preventDefault();
+  activeWidgetPage = 0;
+  render();
+};
 
 document.addEventListener("keydown", event => {
   if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.repeat) return;
   if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, [contenteditable='true'], [role='textbox']")) return;
   const match = event.code.match(/^(?:Digit|Numpad)([0-3])$/);
-  if (!match) return;
-  const page = Number(match[1]);
+  if (!match && event.code !== "Home") return;
+  const page = match ? Number(match[1]) + 1 : 0;
   if (page > Number(settings.widget_pages || 0)) return;
   event.preventDefault();
   activeWidgetPage = page;
@@ -518,7 +533,7 @@ function fitStreamWidgetHeight(card, data) {
   let rows = baseRows;
   const streams = data.layout === "tracearr-streams" && !data.error ? (data.items || []).length : 0;
   if (streams) {
-    const needed = 46 + streams * 26 + ((data.fields || []).length ? 40 : 0);
+    const needed = 46 + streams * 42 + ((data.fields || []).length ? 40 : 0);
     rows = WIDGET_ROW_HEIGHTS.findIndex(height => height >= needed) + 1 || 3;
     rows = Math.max(baseRows, rows);
   }
@@ -591,11 +606,19 @@ function renderWidgetValues(target, data) {
     }
     if (data.layout === "tracearr-streams") {
       row.classList.add("tracearr-stream-item");
+      row.style.setProperty("--stream-progress", `${Math.max(0, Math.min(100, Number(item.progress) || 0))}%`);
+      const details = document.createElement("div");
+      details.className = "tracearr-stream-details";
       const name = document.createElement("span");
       name.className = "tracearr-stream-title";
       name.textContent = item.value;
       name.title = item.value;
-      row.append(streamStateIcon(item.label), name);
+      const info = document.createElement("span");
+      info.className = "tracearr-stream-info";
+      info.textContent = item.additional;
+      info.title = item.additional;
+      details.append(name, info);
+      row.append(streamStateIcon(item.label), details);
       target.appendChild(row);
       continue;
     }
@@ -730,6 +753,12 @@ function calendarEventRow(event, dateText) {
   title.className = "calendar-event-title";
   title.textContent = event.value;
   row.append(date, title);
+  if (event.source === "radarr" && event.releaseType) {
+    const releaseType = document.createElement("span");
+    releaseType.className = "calendar-event-release-type";
+    releaseType.textContent = event.releaseType;
+    row.appendChild(releaseType);
+  }
   row.title = event.tooltip || event.label;
   return row;
 }
@@ -1453,8 +1482,6 @@ for (const button of mobileActions.querySelectorAll("button")) {
 async function openSettings() {
   settings = await api("/api/settings");
   searchSites = parseSearchSites(settings.search_sites);
-  $("#home-url").value = settings.home_url || window.location.origin;
-  $("#show-home-button").checked = settings.show_home_button !== "false";
   $("#auth-enabled").checked = settings.auth_enabled === "true";
   $("#auth-username").value = settings.auth_username || "";
   $("#auth-password").value = "";
@@ -1628,7 +1655,7 @@ function renderWidgetSettingsList() {
     row.className = "widget-setting-row";
     const label = document.createElement("span");
     const definition = widgetCatalog.find(item => item.type === widget.type);
-    label.textContent = `${widget.name} · ${definition?.name || widget.type} · Page ${widget.page}`;
+    label.textContent = `${widget.name} · ${definition?.name || widget.type} · ${widget.page === 0 ? "Home" : `Page ${widget.page - 1}`}`;
     const actions = document.createElement("div");
     actions.className = "widget-setting-actions";
     const iconInput = document.createElement("input");
@@ -1990,13 +2017,13 @@ function openWidgetDialog(type, widget = null, page = pendingWidgetPage, clone =
   const layout = document.createElement("div");
   layout.className = "widget-layout-fields";
   const pageLabel = document.createElement("label");
-  pageLabel.textContent = "Page (0 is the main page)";
+  pageLabel.textContent = "Page";
   const pageSelect = document.createElement("select");
   pageSelect.name = "widget-page";
-  for (let value = 0; value <= 3; value += 1) {
+  for (let value = 0; value <= 4; value += 1) {
     const option = document.createElement("option");
     option.value = String(value);
-    option.textContent = String(value);
+    option.textContent = value === 0 ? "Home" : String(value - 1);
     pageSelect.appendChild(option);
   }
   pageSelect.value = String(widget?.page ?? page);
@@ -2365,8 +2392,6 @@ async function saveSettings(closeAfterSave) {
   const authChanged = previousAuthEnabled !== nextAuthEnabled ||
     (nextAuthEnabled && (previousAuthUsername !== nextAuthUsername || authPassword !== ""));
   const payload = {
-    home_url: $("#home-url").value.trim(),
-    show_home_button: String($("#show-home-button").checked),
     auth_enabled: String(nextAuthEnabled),
     auth_username: nextAuthUsername,
     auth_password: authPassword,

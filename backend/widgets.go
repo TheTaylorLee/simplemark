@@ -26,6 +26,7 @@ import (
 )
 
 const widgetSettingsKey = "widget_configs"
+const maxWidgetPage = 4
 const maxWidgetConfigBytes = 1 << 20
 const maxWidgetResponseBytes = 2 << 20
 const maxArrLibraryResponseBytes = 32 << 20
@@ -101,6 +102,7 @@ type WidgetValue struct {
 	Time            string  `json:"time,omitempty"`
 	Href            string  `json:"href,omitempty"`
 	Source          string  `json:"source,omitempty"`
+	ReleaseType     string  `json:"releaseType,omitempty"`
 	Tooltip         string  `json:"tooltip,omitempty"`
 	Downloaded      bool    `json:"downloaded,omitempty"`
 	Additional      string  `json:"additional,omitempty"`
@@ -1217,8 +1219,8 @@ func validateWidgetConfig(widget WidgetConfig) error {
 	if strings.TrimSpace(widget.Name) == "" || len(widget.Name) > 120 {
 		return errors.New("Widget name is required and must be 120 characters or fewer")
 	}
-	if widget.Page < 0 || widget.Page > 3 {
-		return errors.New("Widget page must be between 0 and 3")
+	if widget.Page < 0 || widget.Page > maxWidgetPage {
+		return errors.New("Widget page must be between 0 and 4")
 	}
 	if widget.Side != "" && widget.Side != "left" && widget.Side != "right" {
 		return errors.New("Widget side must be left or right")
@@ -1425,7 +1427,7 @@ func widgetReorderHandler(w http.ResponseWriter, r *http.Request) {
 		IDs  []string `json:"ids"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
-	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Page < 0 || input.Page > 3 {
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Page < 0 || input.Page > maxWidgetPage {
 		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Invalid widget order"})
 		return
 	}
@@ -1739,7 +1741,7 @@ func fetchCalendarServiceEvents(ctx context.Context, widget WidgetConfig, start,
 		hrefBase = widget.Options["endpoint"]
 	}
 	for _, event := range events {
-		date, ok := calendarEventDateForService(event, widget.Type, start, end)
+		date, releaseType, ok := calendarEventDateForService(event, widget.Type, start, end)
 		if !ok {
 			continue
 		}
@@ -1749,10 +1751,10 @@ func fetchCalendarServiceEvents(ctx context.Context, widget WidgetConfig, start,
 		}
 		items = append(items, WidgetValue{
 			Label: date.Format("20060102"), Value: title,
-			Time:   calendarEventTime(event, widget.Type),
+			Time:   calendarEventTime(event, widget.Type, date),
 			Href:   calendarServiceEventHref(event, widget.Type, hrefBase),
 			Source: widget.Type, Tooltip: calendarEventTooltip(event, widget.Type),
-			Downloaded: calendarEventDownloaded(event),
+			ReleaseType: releaseType, Downloaded: calendarEventDownloaded(event),
 		})
 	}
 	return items, nil
@@ -1814,7 +1816,7 @@ func calendarServiceEventHref(event map[string]any, service, baseURL string) str
 	return base.String()
 }
 
-func calendarEventTime(event map[string]any, service string) string {
+func calendarEventTime(event map[string]any, service string, date time.Time) string {
 	var candidates []string
 	switch service {
 	case "sonarr":
@@ -1824,6 +1826,12 @@ func calendarEventTime(event map[string]any, service string) string {
 	}
 	for _, key := range candidates {
 		if value, ok := event[key].(string); ok {
+			if service == "radarr" {
+				candidate, valid := parseWidgetCalendarDate(value)
+				if !valid || !candidate.Equal(date) {
+					continue
+				}
+			}
 			if parsed, err := time.Parse(time.RFC3339, value); err == nil {
 				return parsed.UTC().Format(time.RFC3339)
 			}
@@ -1832,17 +1840,20 @@ func calendarEventTime(event map[string]any, service string) string {
 	return ""
 }
 
-func calendarEventDateForService(event map[string]any, service string, start, end time.Time) (time.Time, bool) {
-	var candidates []string
+func calendarEventDateForService(event map[string]any, service string, start, end time.Time) (time.Time, string, bool) {
+	var candidates []struct{ key, releaseType string }
 	switch service {
 	case "sonarr":
-		candidates = []string{"airDate", "airDateUtc"}
+		candidates = []struct{ key, releaseType string }{{"airDate", ""}, {"airDateUtc", ""}}
 	case "radarr":
-		candidates = []string{"digitalRelease", "inCinemas", "physicalRelease"}
+		candidates = []struct{ key, releaseType string }{
+			{"digitalRelease", "Digital"}, {"inCinemas", "Cinema"}, {"physicalRelease", "Physical"},
+		}
 	}
 	var earliest time.Time
-	for _, key := range candidates {
-		value, ok := event[key].(string)
+	var releaseTypes []string
+	for _, candidate := range candidates {
+		value, ok := event[candidate.key].(string)
 		if !ok || value == "" {
 			continue
 		}
@@ -1852,12 +1863,16 @@ func calendarEventDateForService(event map[string]any, service string, start, en
 		}
 		if earliest.IsZero() || date.Before(earliest) {
 			earliest = date
+			releaseTypes = nil
+		}
+		if date.Equal(earliest) && candidate.releaseType != "" {
+			releaseTypes = append(releaseTypes, candidate.releaseType)
 		}
 	}
 	if earliest.IsZero() {
-		return time.Time{}, false
+		return time.Time{}, "", false
 	}
-	return earliest, true
+	return earliest, strings.Join(releaseTypes, " / "), true
 }
 
 func parseWidgetCalendarDate(value string) (time.Time, bool) {
