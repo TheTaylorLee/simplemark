@@ -424,6 +424,9 @@ func restoreBackupData(database backupDatabase, assets, old, stageName string) (
 	if err != nil {
 		return fmt.Errorf("backup database is unreadable: %w", err), false
 	}
+	if err := validateNodeRecords(txn, loaded); err != nil {
+		return fmt.Errorf("backup bookmark tree is invalid: %w", err), false
+	}
 	normalized := cloneState(loaded)
 	setDefaults(&normalized)
 	if err := validateEncryptedWidgetFields(normalized.Settings[widgetSettingsKey]); err != nil {

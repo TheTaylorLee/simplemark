@@ -1055,8 +1055,8 @@ func widgetIconHandler(w http.ResponseWriter, r *http.Request, id string) {
 				}
 				icon, err := os.ReadFile(path)
 				if err == nil {
+					imageResponseHeaders(w)
 					w.Header().Set("Content-Type", widgetCustomIconContentType(widget.CustomIcon))
-					w.Header().Set("X-Content-Type-Options", "nosniff")
 					w.Header().Set("Cache-Control", "no-store")
 					_, _ = w.Write(icon)
 					return
@@ -1079,6 +1079,7 @@ func widgetIconHandler(w http.ResponseWriter, r *http.Request, id string) {
 				jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Could not read the cached widget icon"})
 				return
 			}
+			imageResponseHeaders(w)
 			w.Header().Set("Content-Type", "image/svg+xml")
 			if fallback {
 				w.Header().Set("Cache-Control", "no-store")
@@ -1139,9 +1140,8 @@ func serveShortcutIcon(w http.ResponseWriter, r *http.Request, widget WidgetConf
 		}
 		matches = []string{filename}
 	}
-	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=3600")
-	http.ServeFile(w, r, matches[0])
+	serveImageFile(w, r, matches[0])
 }
 
 func uploadWidgetCustomIcon(w http.ResponseWriter, r *http.Request, widget WidgetConfig) {

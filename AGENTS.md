@@ -57,7 +57,9 @@ Keep the frontend dependency-free and the runtime lightweight.
   folder hierarchy.
 - Browser extension sync supports merging or replacement. Replacement
   atomically replaces bookmark records, preserves order and duplicate names,
-  and reports the number of skipped unsupported bookmark URLs.
+  and reports the number of skipped unsupported bookmark URLs. Sync must stay
+  on the configured exact origin, use isolated script execution, and reject
+  request redirects.
 - The confirmed **Delete all bookmarks** action in **Settings → General**
   removes bookmark and folder records plus cached favicons, but leaves settings
   and other application data intact.
@@ -117,7 +119,11 @@ Keep the frontend dependency-free and the runtime lightweight.
 - The BadgerDB viewer/editor is a dedicated `/db` page linked from the bottom
   of **Settings → General**. Keep raw entry edits synchronized with the
   in-memory store and reject mutations that make application records unreadable;
-  authentication and widget records are read-only.
+  reject invalid bookmark trees in raw edits and restores; authentication and
+  widget records are read-only.
+- Restrict favicon cleanup to files within the favicon directory. Serve
+  uploaded and cached images with asset-scoped sandbox and MIME protections,
+  including existing SVGs and widget/search icons.
 - Full ZIP backup and restore lives in `backend/backup.go` and **Settings →
   General**. New backups include authentication metadata and encrypted widget
   fields; restore replaces the destination login and revokes sessions. Legacy
