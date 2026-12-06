@@ -80,14 +80,6 @@ function parseSearchSites(raw) {
   return parsed;
 }
 
-function sortableSearchURL(value) {
-  return value.trim().replace(/^https?:\/\//i, "").replace(/^www\./i, "").toLowerCase();
-}
-
-function sortSearchSites(sites) {
-  return [...sites].sort((a, b) => sortableSearchURL(a.url).localeCompare(sortableSearchURL(b.url)));
-}
-
 function setInitialFolderExpansion() {
   if (initialFolderExpansionSet) return;
   const roots = childrenOf(null);
@@ -1076,7 +1068,7 @@ function renderSearchSiteLinks() {
   const row = $("#search-site-row");
   row.replaceChildren();
   const query = $("#search").value.trim();
-  const enabledSites = sortSearchSites(searchSites.filter(site => site.enabled));
+  const enabledSites = searchSites.filter(site => site.enabled);
   row.hidden = !query || enabledSites.length === 0;
   if (row.hidden) return;
 
@@ -1713,8 +1705,7 @@ document.querySelectorAll("[data-settings-tab]").forEach(button => {
 function renderSearchSites() {
   const list = $("#search-site-list");
   list.replaceChildren();
-  searchSites = sortSearchSites(searchSites);
-  for (const site of searchSites) {
+  for (const [index, site] of searchSites.entries()) {
     const row = document.createElement("div");
     row.className = "search-site-setting";
 
@@ -1724,7 +1715,6 @@ function renderSearchSites() {
     url.placeholder = "https://example.com/search?q=%s";
     url.setAttribute("aria-label", "Search URL template");
     url.addEventListener("input", () => { site.url = url.value; });
-    url.addEventListener("change", () => renderSearchSites());
 
     const enabledLabel = document.createElement("label");
     enabledLabel.className = "search-site-enabled";
@@ -1735,7 +1725,7 @@ function renderSearchSites() {
       site.enabled = enabled.checked;
       if (!site.enabled && site.default) {
         site.default = false;
-        const nextDefault = sortSearchSites(searchSites).find(item => item.enabled);
+        const nextDefault = searchSites.find(item => item.enabled);
         if (nextDefault) nextDefault.default = true;
       }
       renderSearchSites();
@@ -1756,6 +1746,27 @@ function renderSearchSites() {
     });
     defaultLabel.append(defaultInput, document.createTextNode("Default"));
 
+    const orderControls = document.createElement("div");
+    orderControls.className = "search-site-order";
+    for (const [direction, label, symbol] of [[-1, "up", "↑"], [1, "down", "↓"]]) {
+      const move = document.createElement("button");
+      move.type = "button";
+      move.textContent = symbol;
+      move.title = `Move search site ${label}`;
+      move.setAttribute("aria-label", `Move search site ${label}`);
+      move.disabled = index + direction < 0 || index + direction >= searchSites.length;
+      move.addEventListener("click", () => {
+        const target = index + direction;
+        [searchSites[index], searchSites[target]] = [searchSites[target], searchSites[index]];
+        renderSearchSites();
+        const newRow = list.children[target];
+        const buttons = newRow.querySelectorAll(".search-site-order button");
+        const preferred = direction < 0 ? 0 : 1;
+        (buttons[preferred].disabled ? buttons[1 - preferred] : buttons[preferred]).focus();
+      });
+      orderControls.appendChild(move);
+    }
+
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "search-site-remove";
@@ -1767,7 +1778,7 @@ function renderSearchSites() {
       renderSearchSites();
     });
 
-    row.append(url, enabledLabel, defaultLabel, remove);
+    row.append(url, enabledLabel, defaultLabel, orderControls, remove);
     list.appendChild(row);
   }
 }
@@ -2512,7 +2523,7 @@ $("#add-search-site").addEventListener("click", () => {
   searchSites.push({ url: "", enabled: true, default: false });
   renderSearchSites();
   const inputs = $("#search-site-list").querySelectorAll("input[type='text']");
-  inputs[0]?.focus();
+  inputs[inputs.length - 1]?.focus();
 });
 
 ["background-opacity","wallpaper-brightness","glass-blur","glass-opacity","widget-font-size"].forEach(id => {
@@ -2606,7 +2617,7 @@ async function saveSettings(closeAfterSave) {
     auth_enabled: String(nextAuthEnabled),
     auth_username: nextAuthUsername,
     auth_password: authPassword,
-    search_sites: JSON.stringify(sortSearchSites(searchSites)),
+    search_sites: JSON.stringify(searchSites),
     background: settings.background || "",
     background_mode: $("#background-mode").value,
     background_color: $("#background-color").value,
