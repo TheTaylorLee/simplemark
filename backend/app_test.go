@@ -1327,7 +1327,7 @@ func TestCalendarLoadsUpcomingSonarrAndRadarrEvents(t *testing.T) {
 			http.Error(w, "unexpected Sonarr request", http.StatusBadRequest)
 			return
 		}
-		_, _ = fmt.Fprintf(w, `[{"airDate":"%s","seasonNumber":1,"episodeNumber":2,"title":"Episode 2","series":{"id":17,"title":"Example Show","titleSlug":"example-show"}}]`, eventDate)
+		_, _ = fmt.Fprintf(w, `[{"airDate":"%s","seasonNumber":1,"episodeNumber":2,"hasFile":true,"title":"Episode 2","series":{"id":17,"title":"Example Show","titleSlug":"example-show"}}]`, eventDate)
 	}))
 	defer sonarr.Close()
 	radarr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1337,7 +1337,7 @@ func TestCalendarLoadsUpcomingSonarrAndRadarrEvents(t *testing.T) {
 			http.Error(w, "unexpected Radarr request", http.StatusBadRequest)
 			return
 		}
-		_, _ = fmt.Fprintf(w, `[{"digitalRelease":"%s","title":"Example Movie","titleSlug":"example-movie"}]`, eventDate)
+		_, _ = fmt.Fprintf(w, `[{"digitalRelease":"%s","hasFile":false,"title":"Example Movie","titleSlug":"example-movie"}]`, eventDate)
 	}))
 	defer radarr.Close()
 	widgets := []WidgetConfig{
@@ -1359,11 +1359,14 @@ func TestCalendarLoadsUpcomingSonarrAndRadarrEvents(t *testing.T) {
 	if data.Message != "" || len(data.Items) != 2 {
 		t.Fatalf("unexpected calendar data: %#v", data)
 	}
-	if data.Items[0].Value != "Example Show - S01E02 - Episode 2" ||
+	if data.Items[0].Value != "Example Show - Episode 2" ||
 		data.Items[1].Value != "Example Movie" ||
 		data.Items[0].Label != strings.ReplaceAll(eventDate, "-", "") ||
 		data.Items[1].Label != strings.ReplaceAll(eventDate, "-", "") {
 		t.Fatalf("unexpected Sonarr/Radarr events: %#v", data.Items)
+	}
+	if data.Items[0].Tooltip != "S01E02" || !data.Items[0].Downloaded || data.Items[1].Downloaded {
+		t.Fatalf("unexpected Sonarr tooltip or downloaded indicators: %#v", data.Items)
 	}
 	if data.Items[0].Source != "sonarr" || data.Items[1].Source != "radarr" ||
 		data.Items[0].Href != "https://sonarr.example/sonarr/series/example-show/17" ||
@@ -1379,7 +1382,7 @@ func TestCalendarLoadsReleasesFromDirectSonarrAndRadarrSettings(t *testing.T) {
 			http.Error(w, "unexpected Sonarr request", http.StatusBadRequest)
 			return
 		}
-		_, _ = fmt.Fprintf(w, `[{"airDate":"%s","title":"Sonarr release","series":{"id":23,"title":"Example Show","titleSlug":"example-show"}}]`, eventDate)
+		_, _ = fmt.Fprintf(w, `[{"airDate":"%s","hasFile":true,"title":"Sonarr release","series":{"id":23,"title":"Example Show","titleSlug":"example-show"}}]`, eventDate)
 	}))
 	defer sonarr.Close()
 	radarr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1387,7 +1390,7 @@ func TestCalendarLoadsReleasesFromDirectSonarrAndRadarrSettings(t *testing.T) {
 			http.Error(w, "unexpected Radarr request", http.StatusBadRequest)
 			return
 		}
-		_, _ = fmt.Fprintf(w, `[{"digitalRelease":"%s","title":"Radarr release","titleSlug":"example-movie"}]`, eventDate)
+		_, _ = fmt.Fprintf(w, `[{"digitalRelease":"%s","hasFile":true,"title":"Radarr release","titleSlug":"example-movie"}]`, eventDate)
 	}))
 	defer radarr.Close()
 
@@ -1417,6 +1420,9 @@ func TestCalendarLoadsReleasesFromDirectSonarrAndRadarrSettings(t *testing.T) {
 	}
 	if data.Items[0].Value != "Example Show - Sonarr release" || data.Items[1].Value != "Radarr release" {
 		t.Fatalf("unexpected Sonarr/Radarr events: %#v", data.Items)
+	}
+	if !data.Items[0].Downloaded || !data.Items[1].Downloaded {
+		t.Fatalf("downloaded Sonarr/Radarr releases were not identified: %#v", data.Items)
 	}
 	if data.Items[0].Source != "sonarr" || data.Items[1].Source != "radarr" ||
 		data.Items[0].Href != "https://watch.example/sonarr/series/example-show/23" ||

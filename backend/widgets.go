@@ -93,6 +93,8 @@ type WidgetValue struct {
 	Time            string  `json:"time,omitempty"`
 	Href            string  `json:"href,omitempty"`
 	Source          string  `json:"source,omitempty"`
+	Tooltip         string  `json:"tooltip,omitempty"`
+	Downloaded      bool    `json:"downloaded,omitempty"`
 	Additional      string  `json:"additional,omitempty"`
 	SessionID       string  `json:"sessionId,omitempty"`
 	Paused          bool    `json:"paused,omitempty"`
@@ -1482,7 +1484,8 @@ func fetchCalendarServiceEvents(ctx context.Context, widget WidgetConfig, start,
 			Label: date.Format("20060102"), Value: title,
 			Time:   calendarEventTime(event, widget.Type),
 			Href:   calendarServiceEventHref(event, widget.Type, hrefBase),
-			Source: widget.Type,
+			Source: widget.Type, Tooltip: calendarEventTooltip(event, widget.Type),
+			Downloaded: calendarEventDownloaded(event),
 		})
 	}
 	return items, nil
@@ -1612,22 +1615,41 @@ func calendarEventTitle(event map[string]any, service string) string {
 	if series, ok := event["series"].(map[string]any); ok {
 		seriesTitle, _ = series["title"].(string)
 	}
-	season, episode := calendarEventNumber(event["seasonNumber"]), calendarEventNumber(event["episodeNumber"])
-	episodeCode := ""
-	if season > 0 || episode > 0 {
-		episodeCode = fmt.Sprintf("S%02dE%02d", season, episode)
-	}
-	parts := make([]string, 0, 3)
+	parts := make([]string, 0, 2)
 	if seriesTitle != "" {
 		parts = append(parts, seriesTitle)
-	}
-	if episodeCode != "" {
-		parts = append(parts, episodeCode)
 	}
 	if title != "" {
 		parts = append(parts, title)
 	}
 	return strings.Join(parts, " - ")
+}
+
+func calendarEventTooltip(event map[string]any, service string) string {
+	if service != "sonarr" {
+		return ""
+	}
+	season := calendarEventNumber(event["seasonNumber"])
+	episode := calendarEventNumber(event["episodeNumber"])
+	if season < 1 && episode < 1 {
+		return ""
+	}
+	return fmt.Sprintf("S%02dE%02d", season, episode)
+}
+
+func calendarEventDownloaded(event map[string]any) bool {
+	if hasFile, exists := event["hasFile"].(bool); exists {
+		return hasFile
+	}
+	if calendarEventNumber(event["episodeFileId"]) > 0 {
+		return true
+	}
+	for _, key := range []string{"episodeFile", "movieFile"} {
+		if file, ok := event[key].(map[string]any); ok && len(file) > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func calendarEventNumber(value any) int {

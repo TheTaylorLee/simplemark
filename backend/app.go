@@ -94,6 +94,7 @@ func defaultState() AppState {
 			"folder_text_color": "#ffffff", "default_icon": "", "web_icon": "",
 			"home_url": hostURL, "show_home_button": "true", "search_sites": defaultSearchSites,
 			"widget_pages": "0", "widget_icon_style": "colored",
+			"auth_enabled": "false", "auth_username": "", "auth_password_hash": "",
 		},
 	}
 }
@@ -318,6 +319,7 @@ func main() {
 	if err := appStore.Update(normalizeStoredWidgetConfigs); err != nil {
 		log.Fatal(err)
 	}
+	registerAuthResetSignal()
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
@@ -328,6 +330,8 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServer(http.Dir("/app")))
+	mux.HandleFunc("/login", loginHandler)
+	mux.HandleFunc("/logout", logoutHandler)
 	mux.HandleFunc("/db", dbPageHandler)
 	mux.HandleFunc("/api/db/entries", dbEntriesHandler)
 	mux.HandleFunc("/api/db/entry", dbEntryHandler)
@@ -352,7 +356,7 @@ func main() {
 	go refreshMissingFavicons()
 	port := env("PORT", "8090")
 	log.Printf("Simplemark listening on http://0.0.0.0:%s", port)
-	log.Fatal(http.ListenAndServe("0.0.0.0:"+port, mux))
+	log.Fatal(http.ListenAndServe("0.0.0.0:"+port, authenticationMiddleware(mux)))
 }
 
 func dbPageHandler(w http.ResponseWriter, r *http.Request) {
@@ -1274,9 +1278,7 @@ func reorderHandler(w http.ResponseWriter, r *http.Request) {
 
 func settingsHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		settings := appStore.Snapshot().Settings
-		delete(settings, widgetSettingsKey)
-		jsonOut(w, http.StatusOK, settings)
+		jsonOut(w, http.StatusOK, publicSettings(appStore.Snapshot().Settings))
 		return
 	}
 	if r.Method != http.MethodPut {
@@ -1287,6 +1289,13 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
 		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Invalid JSON"})
 		return
+	}
+	authInput := make(Settings)
+	for _, key := range []string{"auth_enabled", "auth_username", "auth_password"} {
+		if value, exists := input[key]; exists {
+			authInput[key] = value
+			delete(input, key)
+		}
 	}
 	if homeURL, exists := input["home_url"]; exists && !validBookmarkURL(homeURL) {
 		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Home URL must be an absolute HTTP or HTTPS URL"})
@@ -1337,7 +1346,13 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 		"home_url": true, "show_home_button": true, "search_sites": true, "widget_pages": true,
 		"widget_icon_style": true,
 	}
+	authChanged := false
 	err := appStore.Update(func(state *AppState) error {
+		var err error
+		authChanged, err = applyAuthenticationSettings(state, authInput)
+		if err != nil {
+			return err
+		}
 		for key, value := range input {
 			if allowed[key] {
 				state.Settings[key] = value
@@ -1346,12 +1361,18 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
+		var authErr *authenticationSettingsError
+		if errors.As(err, &authErr) {
+			jsonOut(w, http.StatusBadRequest, map[string]string{"error": authErr.Error()})
+			return
+		}
 		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
-	settings := appStore.Snapshot().Settings
-	delete(settings, widgetSettingsKey)
-	jsonOut(w, http.StatusOK, settings)
+	if authChanged {
+		authSessions.clear()
+	}
+	jsonOut(w, http.StatusOK, publicSettings(appStore.Snapshot().Settings))
 }
 
 func parseSearchSites(raw string) ([]SearchSite, error) {

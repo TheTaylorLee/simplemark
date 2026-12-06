@@ -20,6 +20,10 @@ const $ = (selector) => document.querySelector(selector);
 
 async function api(path, options = {}) {
   const response = await fetch(path, options);
+  if (response.status === 401) {
+    window.location.replace("/login");
+    throw new Error("Please sign in again.");
+  }
   if (!response.ok) throw new Error(await response.text());
   return response.status === 204 ? null : response.json();
 }
@@ -51,6 +55,7 @@ function applySettings() {
   $("#page-icon").href = settings.web_icon || BUILTIN_ICON_URL;
   $("#home-button").href = settings.home_url || "/";
   $("#home-button").hidden = settings.show_home_button === "false";
+  $("#logout-button").hidden = settings.auth_enabled !== "true";
   for (const panel of document.querySelectorAll(".dashboard-panel")) {
     panel.classList.toggle("no-glass", settings.glass_enabled !== "true");
   }
@@ -601,26 +606,30 @@ function calendarEventDate(value) {
 function calendarEventRow(event, dateText) {
   const row = document.createElement(event.href ? "a" : "div");
   row.className = "calendar-event-item";
+  if (event.source === "sonarr" || event.source === "radarr") {
+    row.classList.add(`calendar-event-${event.source}`);
+  }
   if (event.href) {
     row.href = event.href;
     row.target = "_blank";
     row.rel = "noopener noreferrer";
   }
-  if (event.source === "sonarr" || event.source === "radarr") {
-    const source = document.createElement("span");
-    source.className = `calendar-event-source calendar-event-source-${event.source}`;
-    source.setAttribute("role", "img");
-    source.setAttribute("aria-label", event.source === "sonarr" ? "Sonarr" : "Radarr");
-    source.title = event.source === "sonarr" ? "Sonarr" : "Radarr";
-    row.appendChild(source);
+  if (event.downloaded) {
+    const downloaded = document.createElement("span");
+    downloaded.className = "calendar-event-downloaded";
+    downloaded.setAttribute("role", "img");
+    downloaded.setAttribute("aria-label", "Downloaded");
+    downloaded.title = "Downloaded";
+    row.appendChild(downloaded);
   }
   const date = document.createElement("time");
   date.className = "calendar-event-date";
   date.textContent = dateText;
   const title = document.createElement("span");
+  title.className = "calendar-event-title";
   title.textContent = event.value;
   row.append(date, title);
-  row.title = event.label;
+  row.title = event.tooltip || event.label;
   return row;
 }
 
@@ -1320,6 +1329,10 @@ async function openSettings() {
   searchSites = parseSearchSites(settings.search_sites);
   $("#home-url").value = settings.home_url || window.location.origin;
   $("#show-home-button").checked = settings.show_home_button !== "false";
+  $("#auth-enabled").checked = settings.auth_enabled === "true";
+  $("#auth-username").value = settings.auth_username || "";
+  $("#auth-password").value = "";
+  updateAuthenticationControls();
   $("#background-mode").value = settings.background_mode || "color";
   $("#background-color").value = settings.background_color || "#111827";
   $("#background-opacity").value = settings.background_opacity ?? 100;
@@ -1345,6 +1358,30 @@ async function openSettings() {
   $("#web-icon-preview").textContent = settings.web_icon ? "Custom webpage icon selected" : "Using project default tab icon";
   updateBackgroundSettings();
 }
+
+function updateAuthenticationControls() {
+  const enabled = $("#auth-enabled").checked;
+  const hasSavedPassword = settings.auth_password_configured === "true";
+  $("#auth-username").required = enabled;
+  $("#auth-password").required = enabled && !hasSavedPassword;
+  $("#auth-password").placeholder = hasSavedPassword
+    ? "Leave blank to keep the current password"
+    : "Enter a password";
+  $("#auth-password-help").textContent = hasSavedPassword
+    ? "Leave the password blank to keep it. Changing authentication settings signs out existing sessions."
+    : "Authentication is disabled by default. Passwords are stored as bcrypt hashes.";
+  $("#logout-button").hidden = settings.auth_enabled !== "true";
+}
+
+$("#auth-enabled").addEventListener("change", updateAuthenticationControls);
+$("#logout-button").addEventListener("click", async () => {
+  try {
+    await fetch("/logout", {method:"POST"});
+    window.location.replace("/login");
+  } catch (error) {
+    alert(error.message);
+  }
+});
 
 function selectSettingsTab(tabName) {
   for (const button of document.querySelectorAll("[data-settings-tab]")) {
@@ -1961,9 +1998,19 @@ $("#reset-web-icon").onclick = () => {
 };
 
 async function saveSettings(closeAfterSave) {
+  const previousAuthEnabled = settings.auth_enabled === "true";
+  const previousAuthUsername = settings.auth_username || "";
+  const nextAuthEnabled = $("#auth-enabled").checked;
+  const nextAuthUsername = $("#auth-username").value.trim();
+  const authPassword = $("#auth-password").value;
+  const authChanged = previousAuthEnabled !== nextAuthEnabled ||
+    (nextAuthEnabled && (previousAuthUsername !== nextAuthUsername || authPassword !== ""));
   const payload = {
     home_url: $("#home-url").value.trim(),
     show_home_button: String($("#show-home-button").checked),
+    auth_enabled: String(nextAuthEnabled),
+    auth_username: nextAuthUsername,
+    auth_password: authPassword,
     search_sites: JSON.stringify(sortSearchSites(searchSites)),
     background: settings.background || "",
     background_mode: $("#background-mode").value,
@@ -1983,6 +2030,12 @@ async function saveSettings(closeAfterSave) {
   };
   try {
     settings = await api("/api/settings", { method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload) });
+    $("#auth-password").value = "";
+    updateAuthenticationControls();
+    if (authChanged) {
+      window.location.replace("/");
+      return;
+    }
     searchSites = parseSearchSites(settings.search_sites);
     applySettings();
     render();

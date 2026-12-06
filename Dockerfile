@@ -3,6 +3,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY backend/*.go ./backend/
+COPY backend/templates/login.html ./backend/templates/login.html
 COPY backend/static/default-icon.svg ./backend/static/default-icon.svg
 RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /simplemark ./backend
 

@@ -55,8 +55,12 @@ Keep the frontend dependency-free and the runtime lightweight.
   SVG. Respect the separate General, Appearance, and Search settings tabs.
 - Widgets are stored in the `widget_configs` setting and managed through
   `/api/widgets`; keep widget API credentials out of normal settings/widget
-  responses. Configured service endpoints may be on the private network, so
-  retain response-size and timeout bounds and document access restrictions.
+  responses. Widget credentials are not encrypted at rest. Configured service
+  endpoints may be on the private network, so retain response-size and timeout
+  bounds and document access restrictions.
+- Optional application authentication is disabled by default. Hash login
+  passwords with bcrypt, protect application and API routes, and preserve the
+  `SIGUSR1` recovery action that disables authentication and clears credentials.
 - The Widgets settings tab controls zero to three optional widget pages and
   themed service icons. Keep widget page selection, draggable order, and
   resizable dimensions (one to four columns by one to three rows) synchronized
