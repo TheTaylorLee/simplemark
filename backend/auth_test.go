@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/dgraph-io/badger/v4"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -31,16 +33,9 @@ func setupAuthTestStore(t *testing.T) *Store {
 func TestSettingsStoreOnlyBcryptAuthenticationPassword(t *testing.T) {
 	setupAuthTestStore(t)
 	password := strings.Repeat("long-password-", 20)
-	body, err := json.Marshal(Settings{
-		"auth_enabled":  "true",
-		"auth_username": "bookmark-admin",
-		"auth_password": password,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	setupCredentials(t, "bookmark-admin", password)
 	response := httptest.NewRecorder()
-	settingsHandler(response, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(string(body))))
+	settingsHandler(response, httptest.NewRequest(http.MethodGet, "/api/settings", nil))
 	if response.Code != http.StatusOK {
 		t.Fatalf("settings update returned %d: %s", response.Code, response.Body.String())
 	}
@@ -67,36 +62,44 @@ func TestSettingsStoreOnlyBcryptAuthenticationPassword(t *testing.T) {
 	}
 }
 
-func TestAuthenticationRequiresCredentialsAndClearsThemWhenDisabled(t *testing.T) {
+func TestAuthenticationCannotBeDisabled(t *testing.T) {
 	setupAuthTestStore(t)
-	for _, body := range []string{
-		`{"auth_enabled":"true","auth_username":"","auth_password":"correct horse battery"}`,
-	} {
-		response := httptest.NewRecorder()
-		settingsHandler(response, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(body)))
-		if response.Code != http.StatusBadRequest {
-			t.Fatalf("invalid authentication settings returned %d: %s", response.Code, response.Body.String())
-		}
-	}
-
-	response := httptest.NewRecorder()
-	settingsHandler(response, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(
-		`{"auth_enabled":"true","auth_username":"admin","auth_password":"x"}`,
-	)))
-	if response.Code != http.StatusOK {
-		t.Fatalf("enabling authentication returned %d: %s", response.Code, response.Body.String())
-	}
+	setupCredentials(t, "admin", "x")
 	if !verifyAuthenticationPassword(appStore.Snapshot().Settings["auth_password_hash"], "x") {
 		t.Fatal("a one-character password did not verify")
 	}
-	response = httptest.NewRecorder()
+	response := httptest.NewRecorder()
 	settingsHandler(response, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"auth_enabled":"false"}`)))
-	if response.Code != http.StatusOK {
+	if response.Code != http.StatusBadRequest {
 		t.Fatalf("disabling authentication returned %d: %s", response.Code, response.Body.String())
 	}
 	stored := appStore.Snapshot().Settings
-	if stored["auth_enabled"] != "false" || stored["auth_username"] != "" || stored["auth_password_hash"] != "" {
-		t.Fatalf("authentication credentials were not cleared: %#v", stored)
+	if stored["auth_enabled"] != "true" || stored["auth_username"] == "" || stored["auth_password_hash"] == "" {
+		t.Fatalf("authentication credentials changed: %#v", stored)
+	}
+}
+
+func setupCredentials(t *testing.T, username, password string) {
+	t.Helper()
+	form := url.Values{"username": {username}, "password": {password}, "confirm_password": {password}}
+	request := httptest.NewRequest(http.MethodPost, "/setup", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	response := httptest.NewRecorder()
+	setupHandler(response, request)
+	if response.Code != http.StatusSeeOther {
+		t.Fatalf("setup returned %d: %s", response.Code, response.Body.String())
+	}
+}
+
+func loginTestCredentials(t *testing.T, username, password string) {
+	t.Helper()
+	form := url.Values{"username": {username}, "password": {password}}
+	request := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	response := httptest.NewRecorder()
+	loginHandler(response, request)
+	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/" {
+		t.Fatalf("login returned %d: %s", response.Code, response.Body.String())
 	}
 }
 
@@ -208,7 +211,6 @@ func TestResetAuthenticationClearsCredentialsAndSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	request.AddCookie(response.Result().Cookies()[0])
-
 	if err := resetAuthentication(); err != nil {
 		t.Fatal(err)
 	}
@@ -218,5 +220,245 @@ func TestResetAuthenticationClearsCredentialsAndSessions(t *testing.T) {
 	}
 	if authSessions.valid(request) {
 		t.Fatal("recovery did not revoke the active session")
+	}
+}
+
+func TestSetupMigratesCredentialsAndRequiresLogin(t *testing.T) {
+	setupAuthTestStore(t)
+	if err := appStore.Update(func(state *AppState) error {
+		state.Settings[widgetSettingsKey] = `[{"id":"one","type":"customapi","name":"API","href":"https://example.test/?token=href","options":{"endpoint":"https://example.test/?token=url","username":"service-user","password":"service-pass","headers":"{\"Authorization\":\"header-token\"}","display":"block"}}]`
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	handler := authenticationMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
+	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/setup" {
+		t.Fatalf("setup was not required: %d %q", response.Code, response.Header().Get("Location"))
+	}
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/widgets", nil))
+	if response.Code != http.StatusUnauthorized {
+		t.Fatalf("API available before setup: %d", response.Code)
+	}
+	setupCredentials(t, "admin", "login-pass")
+	stored := appStore.Snapshot().Settings
+	for _, plaintext := range []string{"service-user", "service-pass", "header-token", "token=href", "token=url", "admin"} {
+		if strings.Contains(stored[widgetSettingsKey], plaintext) || strings.Contains(stored["auth_username"], plaintext) {
+			t.Fatalf("stored plaintext %q", plaintext)
+		}
+	}
+	if err := appStore.db.View(func(txn *badger.Txn) error {
+		item, err := txn.Get([]byte(settingKeyPrefix + widgetSettingsKey))
+		if err != nil {
+			return err
+		}
+		return item.Value(func(value []byte) error {
+			if strings.Contains(string(value), "service-pass") || strings.Contains(string(value), "service-user") {
+				t.Fatal("database contains plaintext widget credentials")
+			}
+			return nil
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	widgets, err := widgetConfigs(appStore.Snapshot())
+	if err != nil || len(widgets) != 1 || widgets[0].Options["password"] != "service-pass" || widgets[0].Options["display"] != "block" {
+		t.Fatalf("migration failed: %#v %v", widgets, err)
+	}
+	appStore.setEncryptionKey(nil)
+	authSessions.clear()
+	if _, err := widgetConfigs(appStore.Snapshot()); err == nil {
+		t.Fatal("widget secrets accessible while locked")
+	}
+	loginTestCredentials(t, "admin", "login-pass")
+	widgets, err = widgetConfigs(appStore.Snapshot())
+	if err != nil || widgets[0].Options["username"] != "service-user" {
+		t.Fatalf("login did not unlock credentials: %v", err)
+	}
+}
+
+func TestLegacyLoginMigratesWithoutChangingCredentials(t *testing.T) {
+	setupAuthTestStore(t)
+	hash, err := bcrypt.GenerateFromPassword([]byte("legacy-password"), bcrypt.DefaultCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := appStore.Update(func(state *AppState) error {
+		state.Settings["auth_enabled"] = "true"
+		state.Settings["auth_username"] = "legacy-admin"
+		state.Settings["auth_password_hash"] = string(hash)
+		state.Settings[widgetSettingsKey] = `[{"id":"one","type":"seerr","options":{"api_key":"legacy-secret"}}]`
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	loginTestCredentials(t, "legacy-admin", "legacy-password")
+	settings := appStore.Snapshot().Settings
+	if settings["auth_password_hash"] != string(hash) || strings.Contains(settings[widgetSettingsKey], "legacy-secret") || strings.Contains(settings["auth_username"], "legacy-admin") {
+		t.Fatal("legacy login was changed or credentials were not migrated")
+	}
+	widgets, err := widgetConfigs(appStore.Snapshot())
+	if err != nil || widgets[0].Options["api_key"] != "legacy-secret" {
+		t.Fatalf("legacy secret did not survive: %v", err)
+	}
+}
+
+func TestCredentialRotationAndInterruptedResume(t *testing.T) {
+	setupAuthTestStore(t)
+	setupCredentials(t, "old-user", "old-pass")
+	if err := appStore.Update(func(state *AppState) error {
+		return saveWidgetConfigs(state, []WidgetConfig{{ID: "one", Type: "seerr", Options: map[string]string{"api_key": "service-secret"}}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := appStore.Snapshot().Settings[widgetSettingsKey]
+	if err := rotateAuthentication("new-user", "wrong", "new-pass"); err == nil {
+		t.Fatal("accepted incorrect current password")
+	}
+	if err := rotateAuthentication("new-user", "old-pass", strings.Repeat("x", authMaxPasswordBytes+1)); err == nil {
+		t.Fatal("accepted a password that cannot be used safely for login")
+	}
+	if appStore.Snapshot().Settings[widgetSettingsKey] != before {
+		t.Fatal("failed rotation changed the stored credentials")
+	}
+	oldKey := appStore.encryptionKey()
+	plain, err := encodeWidgetFields(before, oldKey, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	newKey, salt, err := newEncryptionKey("new-user", "new-pass")
+	if err != nil {
+		t.Fatal(err)
+	}
+	encrypted, err := encodeWidgetFields(plain, newKey, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	username, err := encryptedLoginUsername("new-user", newKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash, err := bcrypt.GenerateFromPassword(authenticationPasswordInput("new-pass"), bcrypt.DefaultCost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rotation, err := json.Marshal(authenticationRotation{Username: username, PasswordHash: authenticationPasswordHashPrefix + string(hash), Salt: salt, Widgets: encrypted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := appStore.Update(func(state *AppState) error {
+		state.Settings["auth_rotation"] = string(rotation)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	directory := filepath.Dir(appStore.db.Opts().Dir)
+	if err := appStore.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := openStore(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.db.Close()
+	appStore = reopened
+	authSessions = newAuthSessions()
+	handler := authenticationMiddleware(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
+	if response.Code != http.StatusSeeOther || appStore.Snapshot().Settings["auth_rotation"] != "" {
+		t.Fatalf("pending rotation was not resumed: %d", response.Code)
+	}
+	if appStore.Snapshot().Settings[widgetSettingsKey] == before {
+		t.Fatal("rotation did not re-encrypt credentials")
+	}
+	loginTestCredentials(t, "new-user", "new-pass")
+	widgets, err := widgetConfigs(appStore.Snapshot())
+	if err != nil || widgets[0].Options["api_key"] != "service-secret" {
+		t.Fatalf("rotated secret was lost: %v", err)
+	}
+}
+
+func TestRecoveryClearsProtectedFieldsAndKeepsLayout(t *testing.T) {
+	setupAuthTestStore(t)
+	setupCredentials(t, "admin", "password")
+	if err := appStore.Update(func(state *AppState) error {
+		return saveWidgetConfigs(state, []WidgetConfig{{ID: "one", Type: "customapi", Name: "API", Page: 2, Options: map[string]string{
+			"username": "user", "password": "secret", "endpoint": "https://example.test", "headers": "token", "display": "block",
+		}}})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := resetAuthentication(); err != nil {
+		t.Fatal(err)
+	}
+	setupCredentials(t, "replacement", "new-password")
+	widgets, err := widgetConfigs(appStore.Snapshot())
+	if err != nil || len(widgets) != 1 || widgets[0].Name != "API" || widgets[0].Page != 2 || widgets[0].Options["display"] != "block" ||
+		widgets[0].Options["username"] != "" || widgets[0].Options["password"] != "" || widgets[0].Options["endpoint"] != "" || widgets[0].Options["headers"] != "" {
+		t.Fatalf("unexpected recovery result: %#v %v", widgets, err)
+	}
+}
+
+func TestDatabaseEditorRejectsProtectedEntries(t *testing.T) {
+	store := setupAuthTestStore(t)
+	setupCredentials(t, "admin", "password")
+	for _, key := range []string{"setting:auth_enabled", "setting:auth_crypto_salt", "setting:widget_configs"} {
+		if err := writeDBEntry(store, "", key, []byte("plaintext")); err == nil {
+			t.Fatalf("allowed writing protected key %q", key)
+		}
+		if err := deleteDBEntry(store, key); err == nil {
+			t.Fatalf("allowed deleting protected key %q", key)
+		}
+	}
+}
+
+func TestConcurrentSetupOnlyAcceptsOneAccount(t *testing.T) {
+	setupAuthTestStore(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/setup", setupHandler)
+	handler := authenticationMiddleware(mux)
+	results := make(chan string, 2)
+	for _, username := range []string{"first", "second"} {
+		go func(username string) {
+			form := url.Values{"username": {username}, "password": {"password"}, "confirm_password": {"password"}}
+			request := httptest.NewRequest(http.MethodPost, "/setup", strings.NewReader(form.Encode()))
+			request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			results <- response.Header().Get("Location")
+		}(username)
+	}
+	first, second := <-results, <-results
+	if !((first == "/" && second == "/login") || (first == "/login" && second == "/")) {
+		t.Fatalf("concurrent setup did not select one account: %q, %q", first, second)
+	}
+}
+
+func TestLoginReportsInvalidEncryptionMetadata(t *testing.T) {
+	setupAuthTestStore(t)
+	setupCredentials(t, "admin", "password")
+	authSessions.clear()
+	appStore.setEncryptionKey(nil)
+	if err := appStore.Update(func(state *AppState) error {
+		state.Settings["auth_crypto_salt"] = "invalid"
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	form := url.Values{"username": {"admin"}, "password": {"password"}}
+	request := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	response := httptest.NewRecorder()
+	loginHandler(response, request)
+	if response.Code != http.StatusInternalServerError {
+		t.Fatalf("invalid encryption metadata returned %d", response.Code)
 	}
 }

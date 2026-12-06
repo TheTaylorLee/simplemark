@@ -97,6 +97,9 @@ func TestRefreshMissingFaviconsStoresDeclaredIcon(t *testing.T) {
 	if response.Code != http.StatusOK || !bytes.Equal(response.Body.Bytes(), iconBody) {
 		t.Fatalf("search icon endpoint returned %d and %d bytes", response.Code, response.Body.Len())
 	}
+	if response.Header().Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(response.Header().Get("Content-Security-Policy"), "sandbox") {
+		t.Fatalf("search icon was not isolated: %v", response.Header())
+	}
 	requestsAfterFirstFetch := iconRequests.Load()
 	response = httptest.NewRecorder()
 	searchSiteIconHandler(response, httptest.NewRequest(http.MethodGet, iconURL, nil))
@@ -344,8 +347,9 @@ func TestImportMergesAndAppliesImportedOrdering(t *testing.T) {
 }
 
 func TestDeleteAllNodesPreservesSettingsAndRemovesFavicons(t *testing.T) {
-	oldStore, oldDataDir := appStore, dataDir
+	oldStore, oldDataDir, oldFaviconDir := appStore, dataDir, faviconDir
 	dataDir = t.TempDir()
+	faviconDir = filepath.Join(dataDir, "favicons")
 	store, err := openStore(dataDir)
 	if err != nil {
 		dataDir = oldDataDir
@@ -354,7 +358,7 @@ func TestDeleteAllNodesPreservesSettingsAndRemovesFavicons(t *testing.T) {
 	appStore = store
 	t.Cleanup(func() {
 		_ = store.db.Close()
-		appStore, dataDir = oldStore, oldDataDir
+		appStore, dataDir, faviconDir = oldStore, oldDataDir, oldFaviconDir
 	})
 
 	favicon := filepath.Join(dataDir, "favicons", "bookmark.ico")
@@ -392,8 +396,9 @@ func TestDeleteAllNodesPreservesSettingsAndRemovesFavicons(t *testing.T) {
 }
 
 func TestReplaceImportIsAtomicAndPreservesDuplicates(t *testing.T) {
-	oldStore, oldDataDir := appStore, dataDir
+	oldStore, oldDataDir, oldFaviconDir := appStore, dataDir, faviconDir
 	dataDir = t.TempDir()
+	faviconDir = filepath.Join(dataDir, "favicons")
 	store, err := openStore(dataDir)
 	if err != nil {
 		dataDir = oldDataDir
@@ -402,7 +407,7 @@ func TestReplaceImportIsAtomicAndPreservesDuplicates(t *testing.T) {
 	appStore = store
 	t.Cleanup(func() {
 		_ = store.db.Close()
-		appStore, dataDir = oldStore, oldDataDir
+		appStore, dataDir, faviconDir = oldStore, oldDataDir, oldFaviconDir
 	})
 	favicon := filepath.Join(dataDir, "favicons", "old.ico")
 	if err := os.MkdirAll(filepath.Dir(favicon), 0755); err != nil {
@@ -2210,6 +2215,9 @@ func TestWidgetIconHandlerUsesCachedConfiguredTheme(t *testing.T) {
 	if response.Code != http.StatusOK || !bytes.Equal(response.Body.Bytes(), darkIcon) {
 		t.Fatalf("icon request returned %d and %q", response.Code, response.Body.Bytes())
 	}
+	if response.Header().Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(response.Header().Get("Content-Security-Policy"), "sandbox") {
+		t.Fatalf("cached widget icon was not isolated: %v", response.Header())
+	}
 }
 
 func TestWidgetIconSyncDownloadsOnlyMissingThemeVariants(t *testing.T) {
@@ -2388,6 +2396,9 @@ func TestWidgetCustomIconUploadPrecedenceResetAndWidgetCleanup(t *testing.T) {
 	if getResponse.Code != http.StatusOK || !bytes.Equal(getResponse.Body.Bytes(), []byte(customSVG)) ||
 		getResponse.Header().Get("Content-Type") != "image/svg+xml" || getResponse.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("custom icon was not served first: status=%d headers=%v body=%q", getResponse.Code, getResponse.Header(), getResponse.Body.Bytes())
+	}
+	if getResponse.Header().Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(getResponse.Header().Get("Content-Security-Policy"), "sandbox") {
+		t.Fatalf("custom widget icon was not isolated: %v", getResponse.Header())
 	}
 
 	if response := upload(`<svg><script>alert(1)</script></svg>`); response.Code != http.StatusBadRequest {

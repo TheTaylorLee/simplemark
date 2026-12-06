@@ -152,23 +152,28 @@
         </section>
         <section>
           <h3>Full backup</h3>
-          <p class="settings-help">Backups include all application data and service credentials in an unencrypted ZIP. Store it securely. Website login settings are excluded.</p>
+          <p class="settings-help">Backups include login settings and encrypted widget credentials.</p>
           <button type="button" id="export-backup">Export full backup</button>
           <label>Restore backup<input type="file" id="restore-backup-file" accept=".zip,application/zip"></label>
           <button type="button" id="restore-backup">Restore full backup</button>
-          <p class="settings-help">Restoring replaces this instance's data, but keeps its current website login settings.</p>
+          <p class="settings-help">Restoring a new backup replaces this instance's login with the backup login. Older backups keep the current login.</p>
         </section>
         <section>
           <h3>Authentication</h3>
-          <label class="settings-checkbox"><input id="auth-enabled" type="checkbox">Require login</label>
           <label>Username<input id="auth-username" type="text" maxlength="128" autocomplete="username"></label>
-          <label>Password
+          <label>Current password
+            <span class="password-input-wrap">
+              <input id="auth-current-password" type="password" autocomplete="current-password">
+              <button type="button" class="password-peek" data-password-peek-for="auth-current-password" data-password-label="current password" aria-label="Show current password" aria-pressed="false" title="Show current password">Show</button>
+            </span>
+          </label>
+          <label>Desired password
             <span class="password-input-wrap">
               <input id="auth-password" type="password" autocomplete="new-password">
               <button type="button" class="password-peek" data-password-peek-for="auth-password" data-password-label="password" aria-label="Show password" aria-pressed="false" title="Show password">Show</button>
             </span>
           </label>
-          <p id="auth-password-help" class="settings-help">Authentication is disabled by default. Passwords are stored as bcrypt hashes.</p>
+          <p id="auth-password-help" class="settings-help">To change either credential, enter the current password and desired password (up to 1024 bytes). Existing sessions will be signed out.</p>
         </section>
         <a id="open-db-button" class="settings-db-button" href="/db" target="_blank" rel="noopener">Open DB</a>
       </div>

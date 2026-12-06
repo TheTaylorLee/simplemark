@@ -652,6 +652,18 @@ func widgetConfigs(state AppState) ([]WidgetConfig, error) {
 	if err := json.Unmarshal([]byte(raw), &widgets); err != nil {
 		return nil, fmt.Errorf("saved widget configuration is invalid: %w", err)
 	}
+	if state.Settings["auth_crypto_version"] == "1" {
+		if appStore == nil {
+			return nil, errors.New("widget encryption key is unavailable")
+		}
+		key := appStore.encryptionKey()
+		if len(key) == 0 {
+			return nil, errors.New("widget encryption key is locked; sign in again")
+		}
+		if err := transformWidgetFields(widgets, key, false); err != nil {
+			return nil, err
+		}
+	}
 	return widgets, nil
 }
 
@@ -694,6 +706,26 @@ func normalizeStoredWidgetConfigs(state *AppState) error {
 }
 
 func saveWidgetConfigs(state *AppState, widgets []WidgetConfig) error {
+	if state.Settings["auth_crypto_version"] == "1" {
+		if appStore == nil {
+			return errors.New("widget encryption key is unavailable")
+		}
+		key := appStore.encryptionKey()
+		if len(key) == 0 {
+			return errors.New("widget encryption key is locked; sign in again")
+		}
+		// Copy before encryption so callers can safely continue using plaintext.
+		raw, err := json.Marshal(widgets)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(raw, &widgets); err != nil {
+			return err
+		}
+		if err := transformWidgetFields(widgets, key, true); err != nil {
+			return err
+		}
+	}
 	raw, err := json.Marshal(widgets)
 	if err != nil {
 		return err
@@ -1023,8 +1055,8 @@ func widgetIconHandler(w http.ResponseWriter, r *http.Request, id string) {
 				}
 				icon, err := os.ReadFile(path)
 				if err == nil {
+					imageResponseHeaders(w)
 					w.Header().Set("Content-Type", widgetCustomIconContentType(widget.CustomIcon))
-					w.Header().Set("X-Content-Type-Options", "nosniff")
 					w.Header().Set("Cache-Control", "no-store")
 					_, _ = w.Write(icon)
 					return
@@ -1047,6 +1079,7 @@ func widgetIconHandler(w http.ResponseWriter, r *http.Request, id string) {
 				jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Could not read the cached widget icon"})
 				return
 			}
+			imageResponseHeaders(w)
 			w.Header().Set("Content-Type", "image/svg+xml")
 			if fallback {
 				w.Header().Set("Cache-Control", "no-store")
@@ -1107,9 +1140,8 @@ func serveShortcutIcon(w http.ResponseWriter, r *http.Request, widget WidgetConf
 		}
 		matches = []string{filename}
 	}
-	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=3600")
-	http.ServeFile(w, r, matches[0])
+	serveImageFile(w, r, matches[0])
 }
 
 func uploadWidgetCustomIcon(w http.ResponseWriter, r *http.Request, widget WidgetConfig) {

@@ -82,10 +82,14 @@ function renderEntries(entries) {
     const actionsCell = document.createElement("td");
     const actions = document.createElement("div");
     actions.className = "row-actions";
-    actions.append(
-      makeButton("Edit", "secondary", () => openEditor(entry)),
-      makeButton("Delete", "secondary", () => removeEntry(entry.key)),
-    );
+    if (entry.key.startsWith("setting:auth_") || entry.key === "setting:widget_configs") {
+      actions.textContent = "Protected";
+    } else {
+      actions.append(
+        makeButton("Edit", "secondary", () => openEditor(entry)),
+        makeButton("Delete", "secondary", () => removeEntry(entry.key)),
+      );
+    }
     actionsCell.appendChild(actions);
     row.append(keyCell, valueCell, actionsCell);
     list.appendChild(row);

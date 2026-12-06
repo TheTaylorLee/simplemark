@@ -78,11 +78,24 @@ async function callSimplemark(origin, operation, html = "") {
   const tab = await chrome.tabs.create({ url: `${origin}/`, active: false });
   let keepTab = false;
   try {
-    await waitForTabLoad(tab.id);
+    const loadedTab = await waitForTabLoad(tab.id);
+    if (parseInstanceOrigin(loadedTab.url || "") !== origin) {
+      throw new Error("The Simplemark tab redirected to a different origin. No bookmarks were sent.");
+    }
     const [execution] = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
-      world: "MAIN",
-      func: async (action, browserHTML) => {
+      world: "ISOLATED",
+      func: async (expectedOrigin, action, browserHTML) => {
+        if (location.origin !== expectedOrigin) {
+          return { ok: false, error: "The Simplemark tab changed origin. No bookmarks were sent." };
+        }
+        const request = async (url, options) => {
+          try {
+            return await fetch(url, { ...options, redirect: "error" });
+          } catch (error) {
+            throw new Error(`Simplemark request failed or was redirected: ${error.message}`);
+          }
+        };
         const parseResponse = async response => {
           if (response.status === 401) return { authRequired: true };
           const text = await response.text();
@@ -101,7 +114,7 @@ async function callSimplemark(origin, operation, html = "") {
         if (action === "import" || action === "replace") {
           const form = new FormData();
           form.append("file", new Blob([browserHTML], { type: "text/html" }), "browser-bookmarks.html");
-          const response = await fetch(`${location.origin}/api/import${action === "replace" ? "/replace" : ""}`, {
+          const response = await request(`${expectedOrigin}/api/import${action === "replace" ? "/replace" : ""}`, {
             method: "POST",
             credentials: "same-origin",
             body: form,
@@ -120,12 +133,12 @@ async function callSimplemark(origin, operation, html = "") {
           return { ok: true, count: result.data.count, skipped };
         }
 
-        const response = await fetch(`${location.origin}/api/export`, { credentials: "same-origin" });
+        const response = await request(`${expectedOrigin}/api/export`, { credentials: "same-origin" });
         const result = await parseResponse(response);
         if (!result.ok) return result;
         return { ok: true, html: result.text };
       },
-      args: [operation, html],
+      args: [origin, operation, html],
     });
 
     const result = execution?.result;

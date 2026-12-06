@@ -57,7 +57,9 @@ Keep the frontend dependency-free and the runtime lightweight.
   folder hierarchy.
 - Browser extension sync supports merging or replacement. Replacement
   atomically replaces bookmark records, preserves order and duplicate names,
-  and reports the number of skipped unsupported bookmark URLs.
+  and reports the number of skipped unsupported bookmark URLs. Sync must stay
+  on the configured exact origin, use isolated script execution, and reject
+  request redirects.
 - The confirmed **Delete all bookmarks** action in **Settings → General**
   removes bookmark and folder records plus cached favicons, but leaves settings
   and other application data intact.
@@ -65,12 +67,15 @@ Keep the frontend dependency-free and the runtime lightweight.
   SVG. Respect the separate General, Appearance, and Search settings tabs.
 - Widgets are stored in the `widget_configs` setting and managed through
   `/api/widgets`; keep widget API credentials out of normal settings/widget
-  responses. Widget credentials are not encrypted at rest. Configured service
+  responses. Encrypt credential-capable fields at rest using the login-derived
+  key, including widget URLs, headers and request bodies. Configured service
   endpoints may be on the private network, so retain response-size and timeout
   bounds and document access restrictions.
-- Optional application authentication is disabled by default. Hash login
-  passwords with bcrypt, protect application and API routes, and preserve the
-  `SIGUSR1` recovery action that disables authentication and clears credentials.
+- Authentication is mandatory. New and previously unauthenticated instances
+  require setup; authenticated upgrades keep their login and encrypt legacy
+  widget credentials on login. Hash login passwords with bcrypt and protect
+  application and API routes. Credential changes must be crash-resumable.
+  `SIGUSR1` clears protected widget fields and requires a fresh setup.
 - The General settings tab controls zero to four optional widget pages, labeled
   0 through 3. The Widgets settings tab controls widget appearance and themed
   service icons. Widget storage and API page IDs remain
@@ -93,7 +98,9 @@ Keep the frontend dependency-free and the runtime lightweight.
 - Calendar events come from Sonarr and Radarr widgets or URLs/API keys configured
   directly in the Calendar widget, with an optional iCalendar feed. Preserve
   monthly and agenda views, event limits, timezone and iCalendar display
-  options. Radarr rows identify the release type for the displayed date.
+  options. When event times are enabled, show only the time for today's timed
+  events; retain dates for all-day or untimed events. Radarr rows identify the
+  release type for the displayed date.
   Calendar event rows link to release pages using configured href
   base URLs and distinguish Sonarr from Radarr. Calendar requests must keep the
   usual timeout and response-size limits.
@@ -110,14 +117,21 @@ Keep the frontend dependency-free and the runtime lightweight.
   checkboxes capped at four, and drag/drop available over both cards and empty
   widget-grid space. Tracearr summaries must omit bandwidth metrics; stream
   rows show the viewer, server, and played percentage as a shaded background.
+  An empty Tracearr streams view displays no empty-state message.
 - Keep bookmark import/export in **Settings → General**, not in the page header.
 - The BadgerDB viewer/editor is a dedicated `/db` page linked from the bottom
   of **Settings → General**. Keep raw entry edits synchronized with the
-  in-memory store and reject mutations that make application records unreadable.
+  in-memory store and reject mutations that make application records unreadable;
+  reject invalid bookmark trees in raw edits and restores; authentication and
+  widget records are read-only.
+- Restrict favicon cleanup to files within the favicon directory. Serve
+  uploaded and cached images with asset-scoped sandbox and MIME protections,
+  including existing SVGs and widget/search icons.
 - Full ZIP backup and restore lives in `backend/backup.go` and **Settings →
-  General**. It includes all non-authentication database keys and data files;
-  restore replaces data while preserving the destination's `setting:auth_`
-  keys. Service credentials are included in plaintext. When adding persistent
+  General**. New backups include authentication metadata and encrypted widget
+  fields; restore replaces the destination login and revokes sessions. Legacy
+  backups keep the destination login and have their widget fields encrypted on
+  import. When adding persistent
   data or changing authentication, encryption, or storage formats, update the
   backup format, compatibility checks, documentation, and round-trip tests.
 
@@ -128,6 +142,7 @@ Run focused checks after changing related code:
 ```sh
 go test ./...
 node --check backend/static/app.js
+node --test backend/app.test.js
 git diff --check
 docker build -t simplemark:test .
 docker run --rm --name simplemark-test \

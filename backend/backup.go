@@ -2,6 +2,7 @@ package main
 
 import (
 	"archive/zip"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,10 +16,11 @@ import (
 	"time"
 
 	"github.com/dgraph-io/badger/v4"
+	"golang.org/x/crypto/bcrypt"
 )
 
 const (
-	backupVersion      = 1
+	backupVersion      = 2
 	maxBackupBytes     = 512 << 20
 	maxBackupFiles     = 20000
 	maxBackupDBBytes   = 64 << 20
@@ -160,6 +162,9 @@ func backupHandler(w http.ResponseWriter, r *http.Request) {
 }
 
 func writeBackup(output io.Writer) error {
+	if err := validateBackupAuthentication(appStore.Snapshot().Settings); err != nil {
+		return fmt.Errorf("authentication must be unlocked and migrated before export: %w", err)
+	}
 	database := backupDatabase{Version: backupVersion, Entries: []backupEntry{}}
 	var estimatedSize int64
 	appStore.mu.RLock()
@@ -168,9 +173,6 @@ func writeBackup(output io.Writer) error {
 		defer it.Close()
 		for it.Rewind(); it.Valid(); it.Next() {
 			key := it.Item().KeyCopy(nil)
-			if backupAuthKey(key) {
-				continue
-			}
 			value, err := it.Item().ValueCopy(nil)
 			if err != nil {
 				return err
@@ -382,8 +384,11 @@ func restoreBackup(archive *zip.Reader) error {
 			return errors.New("backup entry size mismatch")
 		}
 	}
-	if !foundDatabase || database.Version != backupVersion || database.Entries == nil {
+	if !foundDatabase || (database.Version != 1 && database.Version != backupVersion) || database.Entries == nil {
 		return errors.New("missing or unsupported backup database version")
+	}
+	if err := prepareBackupDatabase(&database); err != nil {
+		return err
 	}
 	for _, name := range []string{"favicons", "backgrounds", "icons", "search-icons", "widget-icons"} {
 		if err := os.MkdirAll(filepath.Join(assets, name), 0755); err != nil {
@@ -400,6 +405,10 @@ func restoreBackup(archive *zip.Reader) error {
 		cleanup = false
 		return fmt.Errorf("%w; original files retained at %s", err, old)
 	}
+	if err == nil && database.Version == backupVersion {
+		appStore.setEncryptionKey(nil)
+		authSessions.clear()
+	}
 	return err
 }
 
@@ -415,9 +424,12 @@ func restoreBackupData(database backupDatabase, assets, old, stageName string) (
 	if err != nil {
 		return fmt.Errorf("backup database is unreadable: %w", err), false
 	}
+	if err := validateNodeRecords(txn, loaded); err != nil {
+		return fmt.Errorf("backup bookmark tree is invalid: %w", err), false
+	}
 	normalized := cloneState(loaded)
 	setDefaults(&normalized)
-	if _, err := widgetConfigs(normalized); err != nil {
+	if err := validateEncryptedWidgetFields(normalized.Settings[widgetSettingsKey]); err != nil {
 		return fmt.Errorf("backup widget settings are unreadable: %w", err), false
 	}
 	if _, err := parseSearchSites(normalized.Settings["search_sites"]); err != nil {
@@ -480,7 +492,7 @@ func applyBackupEntries(txn *badger.Txn, database backupDatabase) error {
 	seen := map[string]bool{}
 	for _, entry := range database.Entries {
 		key := string(entry.Key)
-		if len(entry.Key) == 0 || seen[key] || backupAuthKey(entry.Key) {
+		if len(entry.Key) == 0 || seen[key] || (database.Version == 1 && backupAuthKey(entry.Key)) {
 			return errors.New("invalid, duplicate, or authentication database key")
 		}
 		seen[key] = true
@@ -488,7 +500,7 @@ func applyBackupEntries(txn *badger.Txn, database backupDatabase) error {
 	iterator := txn.NewIterator(badger.DefaultIteratorOptions)
 	for iterator.Rewind(); iterator.Valid(); iterator.Next() {
 		key := iterator.Item().KeyCopy(nil)
-		if !backupAuthKey(key) && !seen[string(key)] {
+		if !(database.Version == 1 && backupAuthKey(key)) && !seen[string(key)] {
 			if err := txn.Delete(key); err != nil {
 				iterator.Close()
 				return err
@@ -500,6 +512,82 @@ func applyBackupEntries(txn *badger.Txn, database backupDatabase) error {
 		if err := txn.Set(entry.Key, entry.Value); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+func validateBackupAuthentication(settings Settings) error {
+	if settings["auth_enabled"] != "true" || settings["auth_crypto_version"] != "1" || settings["auth_rotation"] != "" {
+		return errors.New("invalid or incomplete authentication metadata")
+	}
+	salt, err := base64.RawStdEncoding.DecodeString(settings["auth_crypto_salt"])
+	if err != nil || len(salt) != 16 || !validEncryptedValue(settings["auth_username"]) {
+		return errors.New("invalid authentication encryption metadata")
+	}
+	hash := settings["auth_password_hash"]
+	if _, err := bcrypt.Cost([]byte(strings.TrimPrefix(hash, authenticationPasswordHashPrefix))); err != nil {
+		return errors.New("invalid authentication password hash")
+	}
+	return validateEncryptedWidgetFields(settings[widgetSettingsKey])
+}
+
+func validEncryptedValue(value string) bool {
+	if !strings.HasPrefix(value, widgetEncryptionPrefix) {
+		return false
+	}
+	raw, err := base64.RawStdEncoding.DecodeString(strings.TrimPrefix(value, widgetEncryptionPrefix))
+	return err == nil && len(raw) >= 12+16
+}
+
+func validateEncryptedWidgetFields(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	var widgets []WidgetConfig
+	if err := json.Unmarshal([]byte(raw), &widgets); err != nil {
+		return err
+	}
+	for _, widget := range widgets {
+		if widget.Href != "" && !validEncryptedValue(widget.Href) {
+			return errors.New("widget URL is not encrypted")
+		}
+		for name, value := range widget.Options {
+			if value != "" && (widgetFieldProtected(widget.Type, name) || strings.HasPrefix(value, widgetEncryptionPrefix)) && !validEncryptedValue(value) {
+				return fmt.Errorf("widget option %q is not encrypted", name)
+			}
+		}
+	}
+	return nil
+}
+
+func prepareBackupDatabase(database *backupDatabase) error {
+	settings := make(Settings)
+	seen := make(map[string]bool)
+	for i := range database.Entries {
+		entry := &database.Entries[i]
+		key := string(entry.Key)
+		if key == "" || seen[key] || (database.Version == 1 && backupAuthKey(entry.Key)) {
+			return errors.New("invalid or duplicate backup key")
+		}
+		seen[key] = true
+		if strings.HasPrefix(key, settingKeyPrefix) {
+			name := strings.TrimPrefix(key, settingKeyPrefix)
+			if database.Version == 1 && name == widgetSettingsKey {
+				key := appStore.encryptionKey()
+				if len(key) == 0 {
+					return errors.New("sign in before restoring a legacy backup")
+				}
+				encrypted, err := encodeWidgetFields(string(entry.Value), key, true)
+				if err != nil {
+					return fmt.Errorf("encrypt legacy widget settings: %w", err)
+				}
+				entry.Value = []byte(encrypted)
+			}
+			settings[name] = string(entry.Value)
+		}
+	}
+	if database.Version == backupVersion {
+		return validateBackupAuthentication(settings)
 	}
 	return nil
 }

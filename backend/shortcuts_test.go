@@ -208,6 +208,9 @@ func TestShortcutIconAndWidgetOrdering(t *testing.T) {
 		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "<svg") {
 			t.Fatalf("favicon response: %d %s", response.Code, response.Body.String())
 		}
+		if response.Header().Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(response.Header().Get("Content-Security-Policy"), "sandbox") {
+			t.Fatalf("shortcut favicon was not isolated: %v", response.Header())
+		}
 	}
 	if requests.Load() != 2 {
 		t.Fatalf("expected one page and one icon request, got %d", requests.Load())

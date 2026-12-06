@@ -18,7 +18,8 @@ import (
 
 func backupTestStore(t *testing.T) {
 	t.Helper()
-	oldStore, oldDir := appStore, dataDir
+	oldStore, oldDir, oldSessions := appStore, dataDir, authSessions
+	authSessions = newAuthSessions()
 	dataDir = t.TempDir()
 	var err error
 	appStore, err = openStore(dataDir)
@@ -29,7 +30,7 @@ func backupTestStore(t *testing.T) {
 		if err := appStore.db.Close(); err != nil {
 			t.Error(err)
 		}
-		appStore, dataDir = oldStore, oldDir
+		appStore, dataDir, authSessions = oldStore, oldDir, oldSessions
 	})
 }
 
@@ -54,17 +55,14 @@ func postBackup(t *testing.T, data []byte) *httptest.ResponseRecorder {
 	return response
 }
 
-func TestBackupRoundTripPreservesDestinationAuthentication(t *testing.T) {
+func TestBackupRoundTripRestoresSourceAuthentication(t *testing.T) {
 	backupTestStore(t)
+	setupCredentials(t, "source-login", "source-password")
 	if err := appStore.Update(func(state *AppState) error {
 		state.Nodes[1] = Node{ID: 1, Kind: "bookmark", Name: "Source", URL: "https://example.com", Favicon: "/favicons/source.png"}
 		state.NextID = 2
-		state.Settings["auth_enabled"] = "true"
-		state.Settings["auth_username"] = "source-login"
-		state.Settings["auth_password_hash"] = "source-hash"
-		state.Settings["widget_configs"] = `[{"id":"test","type":"customapi","options":{"api_key":"service-secret"}}]`
 		state.Settings["future_setting"] = "future value"
-		return nil
+		return saveWidgetConfigs(state, []WidgetConfig{{ID: "test", Type: "customapi", Options: map[string]string{"api_key": "service-secret"}}})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -105,24 +103,23 @@ func TestBackupRoundTripPreservesDestinationAuthentication(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if bytes.Contains(content, []byte("source-hash")) || bytes.Contains(content, []byte("source-login")) {
-				t.Fatal("website authentication leaked into backup")
+			if bytes.Contains(content, []byte("source-password")) || bytes.Contains(content, []byte("source-login")) || bytes.Contains(content, []byte("service-secret")) {
+				t.Fatal("plaintext credentials leaked into backup")
 			}
 			var db backupDatabase
 			if err := json.Unmarshal(content, &db); err != nil {
 				t.Fatal(err)
 			}
-			for _, entry := range db.Entries {
-				if backupAuthKey(entry.Key) {
-					t.Fatal("website authentication key in backup")
-				}
+			if db.Version != backupVersion {
+				t.Fatalf("unexpected backup version %d", db.Version)
 			}
 		}
 	}
+	if err := rotateAuthentication("destination-login", "source-password", "destination-password"); err != nil {
+		t.Fatal(err)
+	}
 	if err := appStore.Update(func(state *AppState) error {
 		state.Nodes = map[int64]Node{2: {ID: 2, Kind: "folder", Name: "Destination"}}
-		state.Settings["auth_username"] = "destination-login"
-		state.Settings["auth_password_hash"] = "destination-hash"
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -135,10 +132,15 @@ func TestBackupRoundTripPreservesDestinationAuthentication(t *testing.T) {
 		t.Fatalf("restore: %d %s", restore.Code, restore.Body.String())
 	}
 	state := appStore.Snapshot()
-	if state.Settings["auth_username"] != "destination-login" || state.Settings["auth_password_hash"] != "destination-hash" || state.Settings["auth_enabled"] != "true" {
-		t.Fatal("destination authentication not preserved")
+	if !verifyAuthenticationPassword(state.Settings["auth_password_hash"], "source-password") || verifyAuthenticationPassword(state.Settings["auth_password_hash"], "destination-password") {
+		t.Fatal("source authentication not restored")
 	}
-	if state.Nodes[1].Name != "Source" || len(state.Nodes) != 1 || state.Settings["future_setting"] != "future value" || !strings.Contains(state.Settings["widget_configs"], "service-secret") {
+	loginTestCredentials(t, "source-login", "source-password")
+	widgets, err := widgetConfigs(appStore.Snapshot())
+	if err != nil || len(widgets) != 1 || widgets[0].Options["api_key"] != "service-secret" {
+		t.Fatalf("restored credentials could not be decrypted: %v", err)
+	}
+	if state.Nodes[1].Name != "Source" || len(state.Nodes) != 1 || state.Settings["future_setting"] != "future value" || strings.Contains(state.Settings["widget_configs"], "service-secret") {
 		t.Fatalf("data not restored: %+v", state)
 	}
 	for path, want := range map[string]string{"favicons/source.png": "icon", "future-assets/image": "future"} {
@@ -172,7 +174,7 @@ func TestBackupRoundTripPreservesDestinationAuthentication(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened := appStore.Snapshot()
-	if reopened.Nodes[1].Name != "Source" || reopened.Settings["auth_username"] != "destination-login" || !strings.Contains(reopened.Settings["widget_configs"], "service-secret") {
+	if reopened.Nodes[1].Name != "Source" || !verifyAuthenticationPassword(reopened.Settings["auth_password_hash"], "source-password") || strings.Contains(reopened.Settings["widget_configs"], "service-secret") {
 		t.Fatal("restored data did not persist after reopening the database")
 	}
 }
@@ -218,6 +220,42 @@ func TestRestoreRejectsInvalidBackupWithoutChangingData(t *testing.T) {
 	}
 }
 
+func TestRestoreLegacyBackupEncryptsSecretsAndKeepsLogin(t *testing.T) {
+	backupTestStore(t)
+	setupCredentials(t, "destination", "destination-password")
+	database := backupDatabase{Version: 1, Entries: []backupEntry{
+		{Key: []byte(settingKeyPrefix + widgetSettingsKey), Value: []byte(`[{"id":"one","type":"seerr","options":{"api_key":"legacy-secret","endpoint":"https://example.test"}}]`)},
+	}}
+	raw, err := json.Marshal(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buffer bytes.Buffer
+	writer := zip.NewWriter(&buffer)
+	entry, err := writer.Create(backupDatabaseFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := entry.Write(raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	response := postBackup(t, buffer.Bytes())
+	if response.Code != http.StatusOK {
+		t.Fatalf("legacy restore: %d %s", response.Code, response.Body.String())
+	}
+	settings := appStore.Snapshot().Settings
+	if !verifyAuthenticationPassword(settings["auth_password_hash"], "destination-password") || strings.Contains(settings[widgetSettingsKey], "legacy-secret") {
+		t.Fatal("legacy restore changed the login or stored plaintext")
+	}
+	widgets, err := widgetConfigs(appStore.Snapshot())
+	if err != nil || len(widgets) != 1 || widgets[0].Options["api_key"] != "legacy-secret" {
+		t.Fatalf("legacy secret not restored: %#v %v", widgets, err)
+	}
+}
+
 func TestBackupEndpointRequiresLoginAndRejectsCrossOriginRestore(t *testing.T) {
 	backupTestStore(t)
 	if err := appStore.Update(func(state *AppState) error {
@@ -233,13 +271,12 @@ func TestBackupEndpointRequiresLoginAndRejectsCrossOriginRestore(t *testing.T) {
 	if response.Code != http.StatusUnauthorized {
 		t.Fatalf("unauthenticated backup returned %d", response.Code)
 	}
-	if err := appStore.Update(func(state *AppState) error {
-		state.Settings["auth_enabled"] = "false"
-		return nil
-	}); err != nil {
+	response = httptest.NewRecorder()
+	if err := authSessions.create(response, httptest.NewRequest(http.MethodGet, "/", nil)); err != nil {
 		t.Fatal(err)
 	}
 	request := httptest.NewRequest(http.MethodPost, "/api/backup", nil)
+	request.AddCookie(response.Result().Cookies()[0])
 	request.Header.Set("Origin", "https://other.example")
 	response = httptest.NewRecorder()
 	handler.ServeHTTP(response, request)

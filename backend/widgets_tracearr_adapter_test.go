@@ -79,6 +79,31 @@ func TestTracearrWidgetProgressBoundsAndMissingDetails(t *testing.T) {
 	}
 }
 
+func TestTracearrEmptyStreamsRespectView(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		fmt.Fprint(writer, `{"data":[],"summary":{"total":0,"transcodes":0,"directPlays":0}}`)
+	}))
+	defer server.Close()
+	widget := WidgetConfig{
+		Fields:  widgetDefinitionByType["tracearr"].DefaultFields,
+		Options: map[string]string{"endpoint": server.URL, "api_key": "test-api-key", "view": "details"},
+	}
+	data, err := fetchTracearrWidgetData(context.Background(), widget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data.Message != "" || data.Layout != "tracearr-streams" || len(data.Items) != 0 || len(data.Fields) != 0 {
+		t.Fatalf("unexpected empty details view: %#v", data)
+	}
+	for _, view := range []string{"summary", "both"} {
+		widget.Options["view"] = view
+		data, err = fetchTracearrWidgetData(context.Background(), widget)
+		if err != nil || len(data.Fields) != 3 || data.Fields[0].Value != "0" || data.Message != "" {
+			t.Fatalf("unexpected empty %s view: %#v, %v", view, data, err)
+		}
+	}
+}
+
 func TestTracearrWidgetCatalogHasSecureOptionsAndNoBandwidthField(t *testing.T) {
 	definition, exists := widgetDefinitionByType["tracearr"]
 	if !exists {

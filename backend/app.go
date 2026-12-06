@@ -11,6 +11,7 @@ import (
 	"html"
 	"io"
 	"log"
+	"math"
 	"mime"
 	"net/http"
 	"net/url"
@@ -63,9 +64,11 @@ type AppState struct {
 }
 
 type Store struct {
-	db    *badger.DB
-	mu    sync.RWMutex
-	state AppState
+	db        *badger.DB
+	mu        sync.RWMutex
+	state     AppState
+	keyMu     sync.RWMutex
+	widgetKey []byte
 }
 
 var appStore *Store
@@ -206,6 +209,52 @@ func readStoreState(txn *badger.Txn) (AppState, error) {
 	return loaded, nil
 }
 
+func validateNodeRecords(txn *badger.Txn, state AppState) error {
+	if state.NextID < 1 || state.NextID == math.MaxInt64 {
+		return errors.New("invalid next bookmark ID")
+	}
+	iterator := txn.NewIterator(badger.DefaultIteratorOptions)
+	defer iterator.Close()
+	for iterator.Seek([]byte(nodeKeyPrefix)); iterator.ValidForPrefix([]byte(nodeKeyPrefix)); iterator.Next() {
+		key := string(iterator.Item().Key())
+		var node Node
+		if err := iterator.Item().Value(func(value []byte) error {
+			return json.Unmarshal(value, &node)
+		}); err != nil {
+			return fmt.Errorf("invalid node %q: %w", key, err)
+		}
+		if node.ID <= 0 || node.ID == math.MaxInt64 || key != nodeKey(node.ID) {
+			return fmt.Errorf("node key %q does not match a valid node ID", key)
+		}
+		if node.Kind != "folder" && node.Kind != "bookmark" {
+			return fmt.Errorf("node %d has an invalid kind", node.ID)
+		}
+	}
+	done := make(map[int64]bool, len(state.Nodes))
+	for id := range state.Nodes {
+		path := make(map[int64]bool)
+		for current := id; !done[current]; {
+			if path[current] {
+				return fmt.Errorf("bookmark tree contains a cycle at node %d", current)
+			}
+			path[current] = true
+			node := state.Nodes[current]
+			if node.ParentID == nil {
+				break
+			}
+			parent, exists := state.Nodes[*node.ParentID]
+			if !exists || parent.Kind != "folder" {
+				return fmt.Errorf("node %d has a missing or non-folder parent", current)
+			}
+			current = *node.ParentID
+		}
+		for visited := range path {
+			done[visited] = true
+		}
+	}
+	return nil
+}
+
 func persistState(db *badger.DB, previous, next *AppState) error {
 	return db.Update(func(txn *badger.Txn) error {
 		return persistStateTxn(txn, previous, next)
@@ -318,9 +367,6 @@ func main() {
 		log.Fatal(err)
 	}
 	defer appStore.db.Close()
-	if err := appStore.Update(normalizeStoredWidgetConfigs); err != nil {
-		log.Fatal(err)
-	}
 	registerAuthResetSignal()
 	go func() {
 		backupMu.RLock()
@@ -335,6 +381,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServer(http.Dir("/app")))
 	mux.HandleFunc("/login", loginHandler)
+	mux.HandleFunc("/setup", setupHandler)
 	mux.HandleFunc("/logout", logoutHandler)
 	mux.HandleFunc("/db", dbPageHandler)
 	mux.HandleFunc("/api/db/entries", dbEntriesHandler)
@@ -355,9 +402,9 @@ func main() {
 	mux.HandleFunc("/api/export", exportHandler)
 	mux.HandleFunc("/api/backup", backupHandler)
 	mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.Dir("/app/static"))))
-	mux.Handle("/backgrounds/", http.StripPrefix("/backgrounds/", http.FileServer(http.Dir(backgroundDir))))
-	mux.Handle("/favicons/", http.StripPrefix("/favicons/", http.FileServer(http.Dir(faviconDir))))
-	mux.Handle("/icons/", http.StripPrefix("/icons/", http.FileServer(http.Dir(iconDir))))
+	mux.Handle("/backgrounds/", imageFileHandler("/backgrounds/", backgroundDir))
+	mux.Handle("/favicons/", imageFileHandler("/favicons/", faviconDir))
+	mux.Handle("/icons/", imageFileHandler("/icons/", iconDir))
 
 	go func() {
 		backupMu.RLock()
@@ -381,6 +428,48 @@ func jsonOut(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(value)
+}
+
+func imageResponseHeaders(w http.ResponseWriter) {
+	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+}
+
+type imageResponseWriter struct {
+	http.ResponseWriter
+	wroteHeader bool
+}
+
+func (w *imageResponseWriter) WriteHeader(status int) {
+	if w.wroteHeader {
+		return
+	}
+	w.wroteHeader = true
+	mediaType, _, _ := mime.ParseMediaType(w.Header().Get("Content-Type"))
+	if !strings.HasPrefix(mediaType, "image/") && (mediaType != "" || status != http.StatusNotModified) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *imageResponseWriter) Write(body []byte) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(body)
+}
+
+func imageFileHandler(prefix, directory string) http.Handler {
+	files := http.StripPrefix(prefix, http.FileServer(http.Dir(directory)))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		imageResponseHeaders(w)
+		files.ServeHTTP(&imageResponseWriter{ResponseWriter: w}, r)
+	})
+}
+
+func serveImageFile(w http.ResponseWriter, r *http.Request, filename string) {
+	imageResponseHeaders(w)
+	http.ServeFile(&imageResponseWriter{ResponseWriter: w}, r, filename)
 }
 
 type dbEntry struct {
@@ -468,6 +557,9 @@ func writeDBEntry(store *Store, originalKey, key string, value []byte) error {
 	if !validDBEntryKey(key) || (originalKey != "" && !validDBEntryKey(originalKey)) {
 		return fmt.Errorf("%w: keys must be valid UTF-8 and between 1 and 1024 bytes", errDBEntryInvalid)
 	}
+	if protectedDBKey(key) || protectedDBKey(originalKey) {
+		return fmt.Errorf("%w: authentication and widget records cannot be edited directly", errDBEntryInvalid)
+	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
 
@@ -503,6 +595,9 @@ func writeDBEntry(store *Store, originalKey, key string, value []byte) error {
 	if err != nil {
 		return fmt.Errorf("%w: edit would make application data unreadable: %v", errDBEntryInvalid, err)
 	}
+	if err := validateNodeRecords(txn, loaded); err != nil {
+		return fmt.Errorf("%w: %v", errDBEntryInvalid, err)
+	}
 	normalized := cloneState(loaded)
 	setDefaults(&normalized)
 	if err := persistStateTxn(txn, &loaded, &normalized); err != nil {
@@ -518,6 +613,9 @@ func writeDBEntry(store *Store, originalKey, key string, value []byte) error {
 func deleteDBEntry(store *Store, key string) error {
 	if !validDBEntryKey(key) {
 		return fmt.Errorf("%w: keys must be valid UTF-8 and between 1 and 1024 bytes", errDBEntryInvalid)
+	}
+	if protectedDBKey(key) {
+		return fmt.Errorf("%w: authentication and widget records cannot be deleted directly", errDBEntryInvalid)
 	}
 	store.mu.Lock()
 	defer store.mu.Unlock()
@@ -536,6 +634,9 @@ func deleteDBEntry(store *Store, key string) error {
 	if err != nil {
 		return fmt.Errorf("%w: edit would make application data unreadable: %v", errDBEntryInvalid, err)
 	}
+	if err := validateNodeRecords(txn, loaded); err != nil {
+		return fmt.Errorf("%w: %v", errDBEntryInvalid, err)
+	}
 	normalized := cloneState(loaded)
 	setDefaults(&normalized)
 	if err := persistStateTxn(txn, &loaded, &normalized); err != nil {
@@ -546,6 +647,10 @@ func deleteDBEntry(store *Store, key string) error {
 	}
 	store.state = normalized
 	return nil
+}
+
+func protectedDBKey(key string) bool {
+	return strings.HasPrefix(key, settingKeyPrefix+"auth_") || key == settingKeyPrefix+widgetSettingsKey
 }
 
 func dbEntryErrorStatus(err error) int {
@@ -704,6 +809,7 @@ func nodesHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	input.Name = strings.TrimSpace(input.Name)
+	input.Favicon = ""
 	if input.Name == "" || (input.Kind != "bookmark" && input.Kind != "folder") {
 		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Name and valid kind are required"})
 		return
@@ -763,35 +869,85 @@ func isDescendant(state AppState, nodeID, ancestorID int64) bool {
 	}
 }
 
-func collectSubtree(state *AppState, id int64, removed *[]Node) {
+func collectSubtree(state *AppState, id int64, removed *[]Node) error {
+	children := make(map[int64][]int64)
 	for childID, node := range state.Nodes {
-		if node.ParentID != nil && *node.ParentID == id {
-			collectSubtree(state, childID, removed)
+		if node.ParentID != nil {
+			children[*node.ParentID] = append(children[*node.ParentID], childID)
 		}
 	}
-	if node, exists := state.Nodes[id]; exists {
-		*removed = append(*removed, node)
-		delete(state.Nodes, id)
+	seen := map[int64]bool{}
+	pending := []int64{id}
+	var ids []int64
+	for len(pending) > 0 {
+		current := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if seen[current] {
+			return fmt.Errorf("bookmark tree contains a cycle at node %d", current)
+		}
+		seen[current] = true
+		ids = append(ids, current)
+		pending = append(pending, children[current]...)
 	}
+	for _, current := range ids {
+		if node, exists := state.Nodes[current]; exists {
+			*removed = append(*removed, node)
+			delete(state.Nodes, current)
+		}
+	}
+	return nil
 }
 
 func removeFavicons(nodes []Node) {
 	for _, node := range nodes {
 		if filename := storedFilePath(node.Favicon); filename != "" {
-			_ = os.Remove(filename)
+			removeFaviconFile(filename)
 		}
 	}
 }
 
+func removeFaviconFile(filename string) {
+	if err := os.Remove(filename); err != nil && !errors.Is(err, os.ErrNotExist) {
+		log.Printf("remove favicon %q: %v", filename, err)
+	}
+}
+
 func storedFilePath(relative string) string {
-	if relative == "" {
+	relative = strings.TrimPrefix(relative, "/")
+	if !strings.HasPrefix(relative, "favicons/") {
 		return ""
 	}
-	clean := filepath.Clean(filepath.FromSlash(strings.TrimPrefix(relative, "/")))
-	if !filepath.IsLocal(clean) {
+	clean := filepath.FromSlash(strings.TrimPrefix(relative, "favicons/"))
+	if !filepath.IsLocal(clean) || filepath.Clean(clean) != clean {
 		return ""
 	}
-	return filepath.Join(dataDir, clean)
+	filename := filepath.Join(faviconDir, clean)
+	if !safeFaviconPath(filename) {
+		return ""
+	}
+	return filename
+}
+
+func safeFaviconPath(filename string) bool {
+	relative, err := filepath.Rel(faviconDir, filename)
+	if err != nil || !filepath.IsLocal(relative) || relative == "." {
+		return false
+	}
+	current := faviconDir
+	parts := append([]string{""}, strings.Split(relative, string(filepath.Separator))...)
+	for index, part := range parts {
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || info.Mode()&os.ModeSymlink != 0 ||
+			(index < len(parts)-1 && !info.IsDir()) ||
+			(index == len(parts)-1 && !info.Mode().IsRegular()) {
+			return false
+		}
+	}
+	return true
 }
 
 func nodeHandler(w http.ResponseWriter, r *http.Request) {
@@ -840,8 +996,7 @@ func nodeHandler(w http.ResponseWriter, r *http.Request) {
 			if _, exists := state.Nodes[id]; !exists {
 				return errors.New("not found")
 			}
-			collectSubtree(state, id, &removed)
-			return nil
+			return collectSubtree(state, id, &removed)
 		})
 		if err != nil {
 			jsonOut(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
@@ -902,7 +1057,9 @@ func nodeHandler(w http.ResponseWriter, r *http.Request) {
 			if current.Kind == "folder" && input.Kind == "bookmark" {
 				for childID, child := range state.Nodes {
 					if child.ParentID != nil && *child.ParentID == id {
-						collectSubtree(state, childID, &removed)
+						if err := collectSubtree(state, childID, &removed); err != nil {
+							return err
+						}
 					}
 				}
 			}
@@ -948,9 +1105,14 @@ func slug(value string) string {
 	return value
 }
 
-func faviconPath(state AppState, node Node, extension string) string {
+func faviconPath(state AppState, node Node, extension string) (string, error) {
 	ancestors := []string{}
+	seen := map[int64]bool{node.ID: true}
 	for parent := node.ParentID; parent != nil; {
+		if seen[*parent] {
+			return "", fmt.Errorf("bookmark tree contains a cycle at node %d", *parent)
+		}
+		seen[*parent] = true
 		parentNode, exists := state.Nodes[*parent]
 		if !exists {
 			break
@@ -966,7 +1128,7 @@ func faviconPath(state AppState, node Node, extension string) string {
 	}
 	parts := append([]string{faviconDir}, ancestors...)
 	parts = append(parts, fmt.Sprintf("%s-%d%s", slug(node.Name), node.ID, extension))
-	return filepath.Join(parts...)
+	return filepath.Join(parts...), nil
 }
 
 func faviconFor(id int64) string {
@@ -1154,9 +1316,18 @@ func refreshFavicon(id int64, rawURL string) error {
 			return errors.New("bookmark changed while refreshing its favicon")
 		}
 		oldPath = storedFilePath(node.Favicon)
-		destination := faviconPath(*state, node, extension)
+		destination, err := faviconPath(*state, node, extension)
+		if err != nil {
+			return err
+		}
+		if !safeFaviconPath(destination) {
+			return errors.New("unsafe favicon destination")
+		}
 		if err := os.MkdirAll(filepath.Dir(destination), 0755); err != nil {
 			return err
+		}
+		if !safeFaviconPath(destination) {
+			return errors.New("unsafe favicon destination")
 		}
 		if err := os.WriteFile(destination, body, 0644); err != nil {
 			return err
@@ -1175,7 +1346,7 @@ func refreshFavicon(id int64, rawURL string) error {
 	current, _ := appStore.Node(id)
 	newPath := storedFilePath(current.Favicon)
 	if oldPath != "" && oldPath != newPath {
-		_ = os.Remove(oldPath)
+		removeFaviconFile(oldPath)
 	}
 	return nil
 }
@@ -1220,7 +1391,10 @@ func reconcileFavicons() error {
 		}
 		oldPath := storedFilePath(node.Favicon)
 		extension := filepath.Ext(oldPath)
-		destination := faviconPath(state, node, extension)
+		destination, err := faviconPath(state, node, extension)
+		if err != nil {
+			return err
+		}
 		relative, err := filepath.Rel(dataDir, destination)
 		if err != nil {
 			return err
@@ -1233,6 +1407,7 @@ func reconcileFavicons() error {
 	for index := range moves {
 		item := &moves[index]
 		if item.from == "" {
+			item.uri = ""
 			continue
 		}
 		if _, err := os.Stat(item.from); errors.Is(err, os.ErrNotExist) {
@@ -1241,8 +1416,14 @@ func reconcileFavicons() error {
 		} else if err != nil {
 			return err
 		}
+		if !safeFaviconPath(item.to) {
+			return errors.New("unsafe favicon destination")
+		}
 		if err := os.MkdirAll(filepath.Dir(item.to), 0755); err != nil {
 			return err
+		}
+		if !safeFaviconPath(item.to) {
+			return errors.New("unsafe favicon destination")
 		}
 		if err := os.Rename(item.from, item.to); err != nil {
 			return err
@@ -1306,7 +1487,12 @@ func reorderHandler(w http.ResponseWriter, r *http.Request) {
 
 func settingsHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		jsonOut(w, http.StatusOK, publicSettings(appStore.Snapshot().Settings))
+		settings, err := publicSettings(appStore.Snapshot().Settings)
+		if err != nil {
+			jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Authentication settings are locked"})
+			return
+		}
+		jsonOut(w, http.StatusOK, settings)
 		return
 	}
 	if r.Method != http.MethodPut {
@@ -1319,7 +1505,7 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	authInput := make(Settings)
-	for _, key := range []string{"auth_enabled", "auth_username", "auth_password"} {
+	for _, key := range []string{"auth_enabled", "auth_username", "auth_password", "auth_current_password"} {
 		if value, exists := input[key]; exists {
 			authInput[key] = value
 			delete(input, key)
@@ -1374,13 +1560,33 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 		"search_sites": true, "widget_pages": true,
 		"widget_icon_style": true, "widget_font_size": true,
 	}
-	authChanged := false
-	err := appStore.Update(func(state *AppState) error {
-		var err error
-		authChanged, err = applyAuthenticationSettings(state, authInput)
-		if err != nil {
-			return err
+	if enabled, exists := authInput["auth_enabled"]; exists && enabled != "true" {
+		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Authentication cannot be disabled"})
+		return
+	}
+	current, err := publicSettings(appStore.Snapshot().Settings)
+	if err != nil {
+		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Authentication settings are locked"})
+		return
+	}
+	username, hasUsername := authInput["auth_username"]
+	if !hasUsername {
+		username = current["auth_username"]
+	}
+	authChanged := authInput["auth_password"] != "" || (hasUsername && strings.TrimSpace(username) != current["auth_username"])
+	if authChanged {
+		if err := rotateAuthentication(strings.TrimSpace(username), authInput["auth_current_password"], authInput["auth_password"]); err != nil {
+			var authErr *authenticationSettingsError
+			if errors.As(err, &authErr) {
+				jsonOut(w, http.StatusBadRequest, map[string]string{"error": authErr.Error()})
+			} else {
+				log.Printf("change authentication: %v", err)
+				jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Could not change authentication"})
+			}
+			return
 		}
+	}
+	err = appStore.Update(func(state *AppState) error {
 		for key, value := range input {
 			if allowed[key] {
 				state.Settings[key] = value
@@ -1389,18 +1595,19 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
-		var authErr *authenticationSettingsError
-		if errors.As(err, &authErr) {
-			jsonOut(w, http.StatusBadRequest, map[string]string{"error": authErr.Error()})
-			return
-		}
 		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
 	if authChanged {
-		authSessions.clear()
+		jsonOut(w, http.StatusOK, map[string]string{"status": "authentication updated"})
+		return
 	}
-	jsonOut(w, http.StatusOK, publicSettings(appStore.Snapshot().Settings))
+	settings, err := publicSettings(appStore.Snapshot().Settings)
+	if err != nil {
+		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Authentication settings are locked"})
+		return
+	}
+	jsonOut(w, http.StatusOK, settings)
 }
 
 func parseSearchSites(raw string) ([]SearchSite, error) {
@@ -1486,7 +1693,7 @@ func searchSiteIconHandler(w http.ResponseWriter, r *http.Request) {
 	defer searchIconMu.Unlock()
 	if matches, err := filepath.Glob(cachePrefix + ".*"); err == nil && len(matches) > 0 {
 		w.Header().Set("Cache-Control", "public, max-age=86400")
-		http.ServeFile(w, r, matches[0])
+		serveImageFile(w, r, matches[0])
 		return
 	}
 	body, extension, err := fetchFavicon(origin + "/")
@@ -1504,7 +1711,7 @@ func searchSiteIconHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "public, max-age=86400")
-	http.ServeFile(w, r, filename)
+	serveImageFile(w, r, filename)
 }
 
 func backgroundListHandler(w http.ResponseWriter, r *http.Request) {
@@ -1836,7 +2043,9 @@ func upsertImportedNode(state *AppState, parentID *int64, kind, name, rawURL str
 			}
 			if existing.Kind != kind {
 				if existing.Kind == "folder" {
-					collectSubtree(state, id, removed)
+					if err := collectSubtree(state, id, removed); err != nil {
+						return Node{}, err
+					}
 				} else if existing.Favicon != "" {
 					*removed = append(*removed, existing)
 				}
