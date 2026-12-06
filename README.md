@@ -14,6 +14,8 @@ Simplemark organizes bookmarks and folders in a searchable tree served in a simp
   and Chromium/Firefox-compatible import and export.
 - Responsive, customizable service widgets with drag-and-drop layouts,
   resizable cards, themed styling, and up to three additional pages.
+- Shortcuts in widget areas, with site favicons or custom icons, optional
+  inline labels, cloning, and resizable, sortable placement alongside widgets.
 - A broad range of service integrations, including Sonarr/Radarr calendar,
   media and home automation services, and custom API/RSS widgets. Health and
   performance monitoring is intentionally excluded.
@@ -89,9 +91,24 @@ data/
 ├── favicons/     # bookmark favicons, organized by folder path
 ├── icons/        # uploaded bookmark and tab icons
 ├── search-icons/ # cached search-site favicons
-└── widget-icons/ # cached themed service icons
+└── widget-icons/ # cached themed service icons and shortcut favicons
 ```
 
-Back up the `data/` directory to preserve bookmarks, settings, and images. Keep
-the directory when replacing or upgrading the container. Bookmark HTML exports
-can also be created from the **Import / Export** button in the app.
+Keep the directory when replacing or upgrading the container. Under
+**Settings → General**, use **Export full backup** to download a ZIP containing
+all database records and data files, including bookmarks, shortcuts, widgets,
+backgrounds, icons, and service API credentials. Website login settings and
+password hashes are excluded. The ZIP is **not encrypted**; store and transfer
+it securely.
+
+Use **Restore full backup** on another instance to replace its application
+data with a trusted ZIP. Its existing website login remains unchanged. Restore is
+limited to 512 MiB compressed and uncompressed, 20,000 archive entries, and a
+64 MiB JSON database; Badger transaction limits may impose a lower effective
+database limit. Stop other processes from modifying the data directory during
+backup or restore. If a restore fails to roll back filesystem changes, the
+error identifies the directory containing the original files. If the process
+stops during a restore, startup halts and reports the staging directory; inspect
+its `old/` files and recover the data before removing that directory and
+restarting. Bookmark-only HTML import/export remains available separately in
+**Settings → General**.

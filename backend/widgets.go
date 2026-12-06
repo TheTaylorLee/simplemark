@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/xml"
@@ -19,6 +20,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	_ "time/tzdata"
 )
@@ -30,6 +32,7 @@ const maxArrLibraryResponseBytes = 32 << 20
 const maxBazarrWantedResponseBytes = 32 << 20
 
 var feedImagePattern = regexp.MustCompile(`(?i)<img[^>]+src=["']([^"']+)["']`)
+var shortcutIconLocks [32]sync.Mutex
 
 type WidgetField struct {
 	Label   string         `json:"label"`
@@ -504,6 +507,10 @@ var widgetDefinitionByType = func() map[string]WidgetDefinition {
 		WidgetField{Label: "Custom 3", Path: "custom[2]"},
 		WidgetField{Label: "Custom 4", Path: "custom[3]"})
 	definitions["homeassistant"] = homeAssistant
+	definitions["shortcut"] = WidgetDefinition{
+		Type: "shortcut", Name: "Shortcut", Category: "General",
+		Options: []WidgetOption{{Name: "show_text", Label: "Show text next to icon", Type: "checkbox"}},
+	}
 	return definitions
 }()
 
@@ -628,6 +635,7 @@ func widgetCatalogHandler(w http.ResponseWriter, r *http.Request) {
 	for _, entry := range widgetTypeNames {
 		catalog = append(catalog, widgetDefinitionByType[entry.Type])
 	}
+	catalog = append(catalog, widgetDefinitionByType["shortcut"])
 	jsonOut(w, http.StatusOK, catalog)
 }
 
@@ -651,11 +659,15 @@ func normalizeStoredWidgetConfigs(state *AppState) error {
 	}
 	changed := false
 	for index := range widgets {
-		if widgets[index].Width < 1 || widgets[index].Width > 4 {
+		maxWidth, maxHeight := widgetSizeLimits(widgets[index].Type)
+		if widgets[index].Width < 1 || widgets[index].Width > maxWidth {
 			widgets[index].Width = 4
+			if widgets[index].Type == "shortcut" {
+				widgets[index].Width = 1
+			}
 			changed = true
 		}
-		if widgets[index].Height < 1 || widgets[index].Height > 3 {
+		if widgets[index].Height < 1 || widgets[index].Height > maxHeight {
 			widgets[index].Height = 1
 			if widgets[index].Type == "calendar" {
 				widgets[index].Height = 3
@@ -882,11 +894,21 @@ func widgetHandler(w http.ResponseWriter, r *http.Request) {
 			if index < 0 {
 				return errors.New("widget not found")
 			}
+			page := widgets[index].Page
+			if page == 0 {
+				// Preserve the displayed side of legacy widgets before their indexes change.
+				for position, widgetIndex := range pageWidgetIndices(widgets, page) {
+					if widgets[widgetIndex].Side != "left" && widgets[widgetIndex].Side != "right" {
+						widgets[widgetIndex].Side = "left"
+						if position%2 != 0 {
+							widgets[widgetIndex].Side = "right"
+						}
+					}
+				}
+			}
 			removedCustomIcon = widgets[index].CustomIcon
 			widgets = append(widgets[:index], widgets[index+1:]...)
-			for i := range widgets {
-				widgets[i].SortOrder = i
-			}
+			sortPageWidgets(widgets, page)
 			return saveWidgetConfigs(state, widgets)
 		})
 		if err != nil {
@@ -940,6 +962,10 @@ func widgetIconHandler(w http.ResponseWriter, r *http.Request, id string) {
 				jsonOut(w, http.StatusNotFound, map[string]string{"error": "Custom widget icon file not found"})
 				return
 			}
+			if widget.Type == "shortcut" {
+				serveShortcutIcon(w, r, widget)
+				return
+			}
 			settings := appStore.Snapshot().Settings
 			icon, fallback, err := readCachedWidgetIcon(widget.Type, settings["widget_icon_style"])
 			if err != nil {
@@ -975,6 +1001,40 @@ func widgetIconHandler(w http.ResponseWriter, r *http.Request, id string) {
 		return
 	}
 	jsonOut(w, http.StatusNotFound, map[string]string{"error": "Widget not found"})
+}
+
+func serveShortcutIcon(w http.ResponseWriter, r *http.Request, widget WidgetConfig) {
+	hash := sha256.Sum256([]byte(widget.Href))
+	cacheDir := filepath.Join(widgetIconDir, "shortcuts")
+	prefix := filepath.Join(cacheDir, hex.EncodeToString(hash[:]))
+	mu := &shortcutIconLocks[int(hash[0])%len(shortcutIconLocks)]
+	mu.Lock()
+	defer mu.Unlock()
+	matches, err := filepath.Glob(prefix + ".*")
+	if err != nil {
+		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Could not read shortcut icon cache"})
+		return
+	}
+	if len(matches) == 0 {
+		body, extension, err := fetchFavicon(widget.Href)
+		if err != nil {
+			jsonOut(w, http.StatusNotFound, map[string]string{"error": "Could not retrieve shortcut favicon"})
+			return
+		}
+		if err := os.MkdirAll(cacheDir, 0755); err != nil {
+			jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Could not create shortcut icon cache"})
+			return
+		}
+		filename := prefix + extension
+		if err := os.WriteFile(filename, body, 0644); err != nil {
+			jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Could not save shortcut favicon"})
+			return
+		}
+		matches = []string{filename}
+	}
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=3600")
+	http.ServeFile(w, r, matches[0])
 }
 
 func uploadWidgetCustomIcon(w http.ResponseWriter, r *http.Request, widget WidgetConfig) {
@@ -1108,24 +1168,28 @@ func widgetSourceOptionName(widgetType string) string {
 		return "src"
 	case "mjpeg":
 		return "stream"
-	case "azuredevops", "cloudflared", "coin-market-cap", "jdownloader", "nextdns", "stocks", "tailscale":
+	case "azuredevops", "cloudflared", "coin-market-cap", "jdownloader", "nextdns", "shortcut", "stocks", "tailscale":
 		return ""
 	default:
 		return "endpoint"
 	}
 }
 
-func sortPageWidgets(widgets []WidgetConfig, page int) {
+func pageWidgetIndices(widgets []WidgetConfig, page int) []int {
 	order := make([]int, 0)
 	for index := range widgets {
 		if widgets[index].Page == page {
 			order = append(order, index)
 		}
 	}
-	sort.Slice(order, func(i, j int) bool {
+	sort.SliceStable(order, func(i, j int) bool {
 		return widgets[order[i]].SortOrder < widgets[order[j]].SortOrder
 	})
-	for position, index := range order {
+	return order
+}
+
+func sortPageWidgets(widgets []WidgetConfig, page int) {
+	for position, index := range pageWidgetIndices(widgets, page) {
 		widgets[index].SortOrder = position
 	}
 }
@@ -1136,6 +1200,13 @@ func decodeWidgetInput(w http.ResponseWriter, r *http.Request, input *WidgetConf
 		return errors.New("Invalid widget JSON")
 	}
 	return nil
+}
+
+func widgetSizeLimits(widgetType string) (int, int) {
+	if widgetType == "shortcut" {
+		return 8, 6
+	}
+	return 4, 3
 }
 
 func validateWidgetConfig(widget WidgetConfig) error {
@@ -1152,14 +1223,18 @@ func validateWidgetConfig(widget WidgetConfig) error {
 	if widget.Side != "" && widget.Side != "left" && widget.Side != "right" {
 		return errors.New("Widget side must be left or right")
 	}
-	if widget.Width < 1 || widget.Width > 4 || widget.Height < 1 || widget.Height > 3 {
-		return errors.New("Widget width must be between one and four columns and height between one and three rows")
+	maxWidth, maxHeight := widgetSizeLimits(widget.Type)
+	if widget.Width < 1 || widget.Width > maxWidth || widget.Height < 1 || widget.Height > maxHeight {
+		return fmt.Errorf("Width must be between 1 and %d columns and height between 1 and %d rows", maxWidth, maxHeight)
 	}
 	if len(widget.Fields) > 4 {
 		return errors.New("A widget can display at most four fields")
 	}
 	if widget.CustomIcon != "" && !validWidgetCustomIconName(widget.CustomIcon) {
 		return errors.New("Custom widget icon reference is invalid")
+	}
+	if widget.Type == "shortcut" && strings.TrimSpace(widget.Href) == "" {
+		return errors.New("Shortcut href is required")
 	}
 	if href := strings.TrimSpace(widget.Href); href != "" {
 		parsed, err := url.Parse(href)

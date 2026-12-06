@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Simplemark</title>
   <link id="page-icon" rel="icon" href="/static/default-icon.svg?v=2">
-  <link rel="stylesheet" href="/static/app.css?v=20">
+  <link rel="stylesheet" href="/static/app.css?v=22">
 </head>
 <body>
   <header class="topbar">
@@ -63,6 +63,7 @@
         <button type="button" id="add-bookmark-choice">Bookmark</button>
         <button type="button" id="add-folder-choice">Bookmark folder</button>
         <button type="button" id="add-widget-choice">Widget</button>
+        <button type="button" id="add-shortcut-choice">Shortcut</button>
       </div>
       <div class="dialog-actions"><button type="button" data-close>Cancel</button></div>
     </form>
@@ -115,6 +116,14 @@
           <label>Home button URL<input id="home-url" type="url" required></label>
           <label class="settings-checkbox"><input id="show-home-button" type="checkbox">Show home button</label>
           <button type="button" id="open-import-export-settings">Import / Export bookmarks</button>
+        </section>
+        <section>
+          <h3>Full backup</h3>
+          <p class="settings-help">Backups include all application data and service credentials in an unencrypted ZIP. Store it securely. Website login settings are excluded.</p>
+          <button type="button" id="export-backup">Export full backup</button>
+          <label>Restore backup<input type="file" id="restore-backup-file" accept=".zip,application/zip"></label>
+          <button type="button" id="restore-backup">Restore full backup</button>
+          <p class="settings-help">Restoring replaces this instance's data, but keeps its current website login settings.</p>
         </section>
         <section>
           <h3>Authentication</h3>
@@ -251,6 +260,6 @@
     </svg>
   </button>
   <script src="/static/password-peek.js?v=1"></script>
-  <script src="/static/app.js?v=20"></script>
+  <script src="/static/app.js?v=22"></script>
 </body>
 </html>
