@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Simplemark</title>
   <link id="page-icon" rel="icon" href="/static/default-icon.svg?v=2">
-  <link rel="stylesheet" href="/static/app.css?v=33">
+  <link rel="stylesheet" href="/static/app.css?v=37">
 </head>
 <body>
   <header class="topbar">
@@ -26,11 +26,17 @@
           <path d="M12 4.5v15M4.5 12h15"/>
         </svg>
       </button>
+      <button id="sections-toggle-button" type="button" aria-label="Collapse all sections" title="expand/collapse all sections">
+        <svg class="action-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <path d="m7 9 5-5 5 5M7 15l5 5 5-5"/>
+        </svg>
+      </button>
       <button id="mobile-actions-button" type="button" aria-label="Open actions menu" aria-controls="header-actions-menu" aria-expanded="false" title="Actions">
         <span aria-hidden="true">&#8942;</span>
       </button>
       <div id="header-actions-menu" class="actions">
         <button id="add-menu-button" type="button">Add item</button>
+        <button id="sections-menu-button" type="button">Collapse all sections</button>
         <button id="settings-button" type="button">Settings</button>
       </div>
     </div>
@@ -299,6 +305,6 @@
     </svg>
   </button>
   <script src="/static/password-peek.js?v=1"></script>
-  <script src="/static/app.js?v=31"></script>
+  <script src="/static/app.js?v=35"></script>
 </body>
 </html>

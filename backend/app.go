@@ -1889,15 +1889,16 @@ func importHandler(w http.ResponseWriter, r *http.Request) {
 	var removed []Node
 	var importErr error
 	err = appStore.Update(func(state *AppState) error {
-		var oldNodes []Node
+		var oldState AppState
 		if replace {
-			for _, node := range state.Nodes {
-				oldNodes = append(oldNodes, node)
-			}
+			oldState = *state
 			state.Nodes = make(map[int64]Node)
 		}
 		count, skipped, importedIDs, removed, importErr = importBookmarkTreeMode(state, rootDL, replace)
-		removed = append(removed, oldNodes...)
+		if replace && importErr == nil {
+			preserveReplacementFolderIcons(oldState, state)
+			removed = append(removed, sortedNodes(oldState)...)
+		}
 		return importErr
 	})
 	if err != nil {
@@ -1907,6 +1908,21 @@ func importHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		jsonOut(w, status, map[string]string{"error": err.Error()})
 		return
+	}
+	if replace {
+		folderIcons := make(map[string]bool)
+		for _, node := range appStore.Snapshot().Nodes {
+			if node.Kind == "folder" {
+				if path := storedFilePath(node.Icon); path != "" {
+					folderIcons[path] = true
+				}
+			}
+		}
+		for i := range removed {
+			if folderIcons[storedFilePath(removed[i].Favicon)] {
+				removed[i].Favicon = ""
+			}
+		}
 	}
 	removeFavicons(removed)
 	_ = reconcileFavicons()
@@ -1923,6 +1939,54 @@ func importHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	jsonOut(w, http.StatusOK, map[string]int{"count": count, "skipped": skipped})
+}
+
+func preserveReplacementFolderIcons(oldState AppState, state *AppState) {
+	type folderKey struct {
+		parent int64
+		name   string
+	}
+	oldFolders := make(map[folderKey][]Node)
+	for _, node := range sortedNodes(oldState) {
+		if node.Kind != "folder" {
+			continue
+		}
+		var parent int64
+		if node.ParentID != nil {
+			parent = *node.ParentID
+		}
+		key := folderKey{parent: parent, name: node.Name}
+		oldFolders[key] = append(oldFolders[key], node)
+	}
+
+	newChildren := make(map[int64][]Node)
+	for _, node := range sortedNodes(*state) {
+		if node.Kind != "folder" {
+			continue
+		}
+		var parent int64
+		if node.ParentID != nil {
+			parent = *node.ParentID
+		}
+		newChildren[parent] = append(newChildren[parent], node)
+	}
+	type parentPair struct{ old, new int64 }
+	pending := []parentPair{{}}
+	for len(pending) > 0 {
+		pair := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		for _, node := range newChildren[pair.new] {
+			key := folderKey{parent: pair.old, name: node.Name}
+			matches := oldFolders[key]
+			if len(matches) == 0 {
+				continue
+			}
+			oldFolders[key] = matches[1:]
+			node.Icon = matches[0].Icon
+			state.Nodes[node.ID] = node
+			pending = append(pending, parentPair{old: matches[0].ID, new: node.ID})
+		}
+	}
 }
 
 func importBookmarkTree(state *AppState, rootDL *nethtml.Node) (int, []int64, []Node, error) {
