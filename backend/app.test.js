@@ -17,9 +17,154 @@ class Element {
   append(...children) { this.children.push(...children); }
   replaceChildren() { this.children = []; this.textContent = ""; }
   setAttribute(name, value) { this.attributes[name] = value; }
+  addEventListener(name, handler) { this[`on${name}`] = handler; }
   closest() { return null; }
   get childElementCount() { return this.children.length; }
 }
+
+test("section icons render uploaded images and preserve legacy symbols", () => {
+  const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const start = source.indexOf("function renderWidgetSection(");
+  const end = source.indexOf("\nfunction ", start + 1);
+  assert.ok(start >= 0 && end > start);
+  const context = {
+    settings: {}, document: {createElement: tag => Object.assign(new Element(), {tag})},
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end), context);
+  const iconFor = section => context.renderWidgetSection({id: "a b", name: "Section", collapsed: true, ...section}, []).children[0].children[0].children[1];
+  const uploaded = iconFor({customIcon: "image.svg", icon: "legacy"});
+  assert.equal(uploaded.tag, "img");
+  assert.equal(uploaded.src, "/api/widgets/a%20b/icon?v=image.svg");
+  assert.equal(uploaded.alt, "");
+  const legacy = iconFor({icon: "legacy"});
+  assert.equal(legacy.tag, "span");
+  assert.equal(legacy.textContent, "legacy");
+  assert.equal(iconFor({}).className, "widget-section-name");
+});
+
+test("consecutive sections form separate grid groups while drop order stays flat", () => {
+  const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const renderStart = source.indexOf("function renderWidgetItems(");
+  const renderEnd = source.indexOf("\nfunction renderWidgetSection(", renderStart);
+  const dropStart = source.indexOf("function widgetDropItems(");
+  const dropEnd = source.indexOf("\nfunction widgetInsertionIndex(", dropStart);
+  assert.ok(renderStart >= 0 && renderEnd > renderStart && dropStart >= 0 && dropEnd > dropStart);
+  const element = (className = "", id = "") => {
+    const node = new Element();
+    node.className = className;
+    node.dataset.widgetId = id;
+    node.classList.contains = name => node.className.split(" ").includes(name);
+    return node;
+  };
+  const context = {
+    document: {createElement: () => element()},
+    renderWidget: widget => element("service-widget", widget.id),
+    renderWidgetSection: widget => element("widget-section", widget.id),
+    draggedWidgetId: null,
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(renderStart, renderEnd) + source.slice(dropStart, dropEnd), context);
+  const column = element();
+  context.renderWidgetItems(column, [
+    {id: "shortcut", type: "shortcut"},
+    {id: "one", type: "section"},
+    {id: "child", type: "shortcut", sectionId: "one"},
+    {id: "two", type: "section"},
+    {id: "widget", type: "feed"},
+    {id: "three", type: "section"},
+    {id: "last", type: "shortcut"},
+  ]);
+  assert.deepEqual(column.children.map(node => node.className), [
+    "service-widget", "widget-section-group", "service-widget", "widget-section-group", "service-widget",
+  ]);
+  assert.deepEqual(column.children[1].children.map(node => node.dataset.widgetId), ["one", "two"]);
+  assert.deepEqual(Array.from(context.widgetDropItems(column), node => node.dataset.widgetId),
+    ["shortcut", "one", "two", "widget", "three", "last"]);
+  context.draggedWidgetId = "one";
+  assert.deepEqual(Array.from(context.widgetDropItems(column), node => node.dataset.widgetId),
+    ["shortcut", "two", "widget", "three", "last"]);
+});
+
+test("dropping on a grouped section uses the containing column and flat position", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const start = source.indexOf("function renderWidgetSection(");
+  const end = source.indexOf("\nfunction ", start + 1);
+  const moves = [];
+  const column = {dataset: {widgetSide: "right"}};
+  const context = {
+    settings: {}, document: {createElement: () => new Element()},
+    widgets: [{id: "moving", type: "section"}], draggedWidgetId: "moving",
+    widgetDropItems: () => [wrapper],
+    moveWidgetToPosition: async (...args) => moves.push(args),
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end), context);
+  const wrapper = context.renderWidgetSection({id: "target", name: "Section", page: 0, collapsed: true}, []);
+  wrapper.parentElement = {closest: selector => selector === ".widget-column" ? column : null};
+  const header = wrapper.children[0];
+  header.classList.remove = () => {};
+  header.getBoundingClientRect = () => ({top: 0, height: 100});
+  await header.ondrop({clientY: 90, preventDefault() {}, stopPropagation() {}});
+  assert.deepEqual(moves[0], ["moving", 0, 1, "right"]);
+});
+
+test("section editor uploads, clears and retries a failed new icon without creating another section", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const start = source.indexOf("function openWidgetSectionDialog(");
+  const end = source.indexOf("async function deleteWidgetSection(", start);
+  assert.ok(start >= 0 && end > start);
+  const elements = Object.fromEntries([
+    "#widget-section-title", "#widget-section-name", "#widget-section-icon", "#widget-section-remove-icon",
+    "#widget-section-remove-icon-label", "#widget-section-width", "#widget-section-collapsed",
+    "#widget-section-dialog", "#add-section-choice", "#widget-section-form",
+  ].map(selector => [selector, new Element()]));
+  elements["#widget-section-icon"].files = [];
+  elements["#widget-section-name"].focus = () => {};
+  elements["#widget-section-dialog"].showModal = () => {};
+  elements["#widget-section-dialog"].close = () => {};
+  const calls = [];
+  const alerts = [];
+  let failUpload = true;
+  const context = {
+    $: selector => elements[selector], widgets: [], editingSectionId: null, activeWidgetPage: 0,
+    alert: message => alerts.push(message),
+    api: async (url, options) => {
+      calls.push({url, method: options.method, body: JSON.parse(options.body)});
+      return {...JSON.parse(options.body), id: "created"};
+    },
+    uploadWidgetIcon: async (id, file) => {
+      calls.push({upload: id, file});
+      if (failUpload) throw new Error("upload failed");
+    },
+    resetWidgetIcon: async id => calls.push({reset: id}),
+    load: async () => {},
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end), context);
+  context.openWidgetSectionDialog();
+  elements["#widget-section-name"].value = "Services";
+  elements["#widget-section-icon"].files = ["image"];
+  await elements["#widget-section-form"].onsubmit({preventDefault() {}});
+  assert.match(alerts[0], /saved.*upload failed/);
+  failUpload = false;
+  await elements["#widget-section-form"].onsubmit({preventDefault() {}});
+  assert.deepEqual(calls.map(call => call.method || "upload"), ["POST", "upload", "PUT", "upload"]);
+  context.widgets = [{id: "created", type: "section", name: "Services", width: 4, customIcon: "image.svg", icon: "legacy"}];
+  context.openWidgetSectionDialog(context.widgets[0]);
+  assert.equal(elements["#widget-section-remove-icon-label"].hidden, false);
+  elements["#widget-section-icon"].files = [];
+  elements["#widget-section-remove-icon"].checked = true;
+  await elements["#widget-section-form"].onsubmit({preventDefault() {}});
+  assert.equal(calls.at(-2).body.icon, "");
+  assert.deepEqual(calls.at(-1), {reset: "created"});
+  context.widgets = [{id: "created", type: "section", name: "Services", width: 4, icon: "legacy"}];
+  context.openWidgetSectionDialog(context.widgets[0]);
+  elements["#widget-section-remove-icon"].checked = true;
+  await elements["#widget-section-form"].onsubmit({preventDefault() {}});
+  assert.equal(calls.at(-1).method, "PUT");
+  assert.equal(calls.at(-1).body.icon, "");
+});
 
 function renderers() {
   const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");

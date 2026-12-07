@@ -15,7 +15,8 @@ Simplemark organizes bookmarks and folders in a searchable tree served in a simp
 - A browser extension for merging browser bookmark changes into simplemark.
 - Responsive, customizable service widgets with drag-and-drop layouts,
   resizable cards, themed styling, and up to four additional pages numbered 0–3.
-- Collapsible widget sections with adjustable widths and optional icons
+- Collapsible widget sections with adjustable widths and optional uploaded icons
+  that can be replaced or cleared.
 - Shortcuts in widget areas, with site favicons or custom icons, optional
   inline labels, cloning, and resizable, sortable placement alongside widgets.
 - Configurable, sortable search providers, backgrounds, colors, and icons.

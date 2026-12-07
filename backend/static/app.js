@@ -221,8 +221,19 @@ function renderWidgetColumn(list, items, label, side) {
 }
 
 function renderWidgetItems(column, items) {
+  let sectionGroup = null;
   for (const widget of items.filter(item => !item.sectionId)) {
-    column.appendChild(widget.type === "section" ? renderWidgetSection(widget, items) : renderWidget(widget));
+    if (widget.type === "section") {
+      if (!sectionGroup) {
+        sectionGroup = document.createElement("div");
+        sectionGroup.className = "widget-section-group";
+        column.appendChild(sectionGroup);
+      }
+      sectionGroup.appendChild(renderWidgetSection(widget, items));
+    } else {
+      sectionGroup = null;
+      column.appendChild(renderWidget(widget));
+    }
   }
 }
 
@@ -241,10 +252,15 @@ function renderWidgetSection(section, items) {
   disclosure.textContent = section.collapsed ? "▸" : "▾";
   disclosure.setAttribute("aria-hidden", "true");
   toggle.appendChild(disclosure);
-  if (section.icon) {
-    const icon = document.createElement("span");
+  if (section.customIcon || section.icon) {
+    const icon = document.createElement(section.customIcon ? "img" : "span");
     icon.className = "widget-section-icon";
-    icon.textContent = section.icon;
+    if (section.customIcon) {
+      icon.src = `/api/widgets/${encodeURIComponent(section.id)}/icon?v=${encodeURIComponent(section.customIcon)}`;
+      icon.alt = "";
+    } else {
+      icon.textContent = section.icon;
+    }
     icon.setAttribute("aria-hidden", "true");
     toggle.appendChild(icon);
   }
@@ -302,7 +318,7 @@ function renderWidgetSection(section, items) {
     const mode = dropMode(event);
     clearDrop();
     if (!draggedWidgetId || draggedWidgetId === section.id) return;
-    const column = wrapper.parentElement;
+    const column = wrapper.parentElement?.closest(".widget-column");
     if (!column) return;
     if (mode === "inside") {
       const count = items.filter(item => item.sectionId === section.id && item.id !== draggedWidgetId).length;
@@ -496,7 +512,9 @@ function widgetDropBefore(card, event) {
 }
 
 function widgetDropItems(column) {
-  return [...column.children].filter(element =>
+  return [...column.children].flatMap(element =>
+    element.classList.contains("widget-section-group") ? [...element.children] : [element]
+  ).filter(element =>
     (element.classList.contains("service-widget") || element.classList.contains("widget-section")) && element.dataset.widgetId !== draggedWidgetId);
 }
 
@@ -2272,12 +2290,21 @@ function openWidgetSectionDialog(section = null) {
   editingSectionId = section?.id || null;
   $("#widget-section-title").textContent = section ? "Edit widget section" : "Add widget section";
   $("#widget-section-name").value = section?.name || "";
-  $("#widget-section-icon").value = section?.icon || "";
+  $("#widget-section-icon").value = "";
+  $("#widget-section-remove-icon").checked = false;
+  $("#widget-section-remove-icon-label").hidden = !(section?.customIcon || section?.icon);
   $("#widget-section-width").value = String(section?.width || 4);
   $("#widget-section-collapsed").checked = Boolean(section?.collapsed);
   $("#widget-section-dialog").showModal();
   $("#widget-section-name").focus();
 }
+
+$("#widget-section-remove-icon").addEventListener("change", () => {
+  if ($("#widget-section-remove-icon").checked) $("#widget-section-icon").value = "";
+});
+$("#widget-section-icon").addEventListener("change", () => {
+  if ($("#widget-section-icon").files.length) $("#widget-section-remove-icon").checked = false;
+});
 
 $("#add-section-choice").onclick = () => {
   $("#add-menu-dialog").close();
@@ -2289,7 +2316,7 @@ $("#widget-section-form").onsubmit = async event => {
   const section = {
     ...(existing || {type: "section", page: activeWidgetPage, side: activeWidgetPage === 0 ? "left" : "", width: 4, height: 1}),
     name: $("#widget-section-name").value.trim(),
-    icon: $("#widget-section-icon").value.trim(),
+    icon: $("#widget-section-remove-icon").checked ? "" : (existing?.icon || ""),
     width: Number($("#widget-section-width").value),
     collapsed: $("#widget-section-collapsed").checked,
   };
@@ -2297,16 +2324,41 @@ $("#widget-section-form").onsubmit = async event => {
     alert("Enter a section title.");
     return;
   }
+  const iconFile = $("#widget-section-icon").files[0];
+  const removeIcon = $("#widget-section-remove-icon").checked;
+  let saved;
   try {
-    await api(existing ? `/api/widgets/${encodeURIComponent(existing.id)}` : "/api/widgets", {
+    saved = await api(existing ? `/api/widgets/${encodeURIComponent(existing.id)}` : "/api/widgets", {
       method: existing ? "PUT" : "POST",
       headers: {"Content-Type":"application/json"},
       body: JSON.stringify(section),
     });
-    $("#widget-section-dialog").close();
-    await load();
   } catch (error) {
     alert(error.message);
+    return;
+  }
+  editingSectionId = saved.id;
+  if (existing) widgets = widgets.map(widget => widget.id === saved.id ? saved : widget);
+  else widgets.push(saved);
+  try {
+    if (iconFile) await uploadWidgetIcon(saved.id, iconFile);
+    else if (removeIcon && existing?.customIcon) await resetWidgetIcon(saved.id);
+  } catch (error) {
+    try {
+      await load();
+    } catch (refreshError) {
+      alert(`Section settings were saved, but the custom icon could not be updated: ${error.message}. The dashboard could not be refreshed: ${refreshError.message}`);
+      return;
+    }
+    alert(`Section settings were saved, but the custom icon could not be updated: ${error.message}`);
+    return;
+  }
+  $("#widget-section-dialog").close();
+  editingSectionId = null;
+  try {
+    await load();
+  } catch (error) {
+    alert(`Section settings were saved, but the dashboard could not be refreshed: ${error.message}`);
   }
 };
 async function deleteWidgetSection(contents) {

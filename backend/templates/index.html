@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Simplemark</title>
   <link id="page-icon" rel="icon" href="/static/default-icon.svg?v=2">
-  <link rel="stylesheet" href="/static/app.css?v=31">
+  <link rel="stylesheet" href="/static/app.css?v=33">
 </head>
 <body>
   <header class="topbar">
@@ -77,7 +77,9 @@
     <form id="widget-section-form">
       <h2 id="widget-section-title">Add widget section</h2>
       <label>Section title<input id="widget-section-name" maxlength="120" required></label>
-      <label>Icon (optional)<input id="widget-section-icon" maxlength="32" placeholder="Emoji or symbol"></label>
+      <label>Upload custom icon (optional)<input id="widget-section-icon" type="file" accept=".svg,image/png,image/jpeg,image/gif"></label>
+      <p class="settings-help">Upload an SVG, PNG, JPEG, or GIF.</p>
+      <label id="widget-section-remove-icon-label" class="widget-option-checkbox" hidden><input id="widget-section-remove-icon" type="checkbox"> Clear section icon</label>
       <label>Width (columns)
         <select id="widget-section-width">
           <option value="1">1</option>
@@ -98,7 +100,7 @@
       <div class="dialog-actions">
         <button type="button" data-close>Cancel</button>
         <button type="button" id="delete-section-keep">Keep items</button>
-        <button type="button" id="delete-section-contents">Delete section and items</button>
+        <button type="button" id="delete-section-contents" class="danger-button">Delete section and items</button>
       </div>
     </form>
   </dialog>
@@ -297,6 +299,6 @@
     </svg>
   </button>
   <script src="/static/password-peek.js?v=1"></script>
-  <script src="/static/app.js?v=29"></script>
+  <script src="/static/app.js?v=31"></script>
 </body>
 </html>

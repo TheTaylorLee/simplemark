@@ -1,10 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
@@ -17,6 +20,7 @@ func TestWidgetSectionPlacementAndDeletion(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+
 			appStore = store
 			t.Cleanup(func() {
 				_ = store.db.Close()
@@ -89,6 +93,70 @@ func TestWidgetSectionPlacementAndDeletion(t *testing.T) {
 				t.Fatalf("child was not retained at the section's position: %+v", saved)
 			}
 		})
+	}
+}
+
+func TestWidgetSectionCustomIconLifecycle(t *testing.T) {
+	oldStore, oldDir := appStore, widgetIconDir
+	store, err := openStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	appStore, widgetIconDir = store, t.TempDir()
+	t.Cleanup(func() {
+		_ = store.db.Close()
+		appStore, widgetIconDir = oldStore, oldDir
+	})
+	section := WidgetConfig{ID: "section", Type: "section", Name: "Services", Width: 4, Height: 1}
+	if err := appStore.Update(func(state *AppState) error {
+		return saveWidgetConfigs(state, []WidgetConfig{section})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	file, err := form.CreateFormFile("file", "icon.svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Write([]byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/api/widgets/section/icon", &body)
+	request.Header.Set("Content-Type", form.FormDataContentType())
+	response := httptest.NewRecorder()
+	widgetHandler(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("upload section icon: %d %s", response.Code, response.Body.String())
+	}
+	saved, err := widgetConfigs(appStore.Snapshot())
+	if err != nil || len(saved) != 1 || saved[0].CustomIcon == "" {
+		t.Fatalf("section icon not persisted: %+v %v", saved, err)
+	}
+	iconPath, err := widgetCustomIconPath(saved[0].CustomIcon)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response = httptest.NewRecorder()
+	widgetHandler(response, httptest.NewRequest(http.MethodGet, "/api/widgets/section/icon", nil))
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "<svg") ||
+		!strings.Contains(response.Header().Get("Content-Security-Policy"), "sandbox") {
+		t.Fatalf("section icon not safely served: %d %v", response.Code, response.Header())
+	}
+	response = httptest.NewRecorder()
+	widgetHandler(response, httptest.NewRequest(http.MethodDelete, "/api/widgets/section/icon", nil))
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("clear section icon: %d %s", response.Code, response.Body.String())
+	}
+	saved, err = widgetConfigs(appStore.Snapshot())
+	if err != nil || len(saved) != 1 || saved[0].CustomIcon != "" {
+		t.Fatalf("section icon not cleared: %+v %v", saved, err)
+	}
+	if _, err := os.Stat(iconPath); !os.IsNotExist(err) {
+		t.Fatalf("section icon file not removed: %v", err)
 	}
 }
 

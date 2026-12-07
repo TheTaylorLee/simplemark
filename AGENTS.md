@@ -97,6 +97,9 @@ Keep the frontend dependency-free and the runtime lightweight.
 - Widget sections are non-nested containers stored with widget configurations.
   Keep their contents, placement, and collapse state persistent; moving a
   section moves its contents, while deletion can retain or remove those items.
+  Section icons use custom image uploads and can be cleared; retain support for
+  previously saved symbol icons. Sections occupy rows separate from widgets and
+  shortcuts; consecutive sections may share a row when their widths permit.
 - The Calendar widget must not render an icon or header text; do not re-add
   the widget header (icon and title) to Calendar cards.
 - Calendar events come from Sonarr and Radarr widgets or URLs/API keys configured
@@ -163,3 +166,6 @@ is present.
 Keep the Go API, settings form, and frontend payloads consistent. Add focused
 tests for new backend behavior, update this guide when behavior
 or deployment changes, and avoid unrelated edits.
+When changing popup menus, dialogs, or settings, review comparable controls
+and use the existing shared design language for equivalent actions without
+changing their capabilities.
