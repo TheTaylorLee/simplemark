@@ -28,7 +28,10 @@ test("section icons render uploaded images and preserve legacy symbols", () => {
   const end = source.indexOf("\nfunction ", start + 1);
   assert.ok(start >= 0 && end > start);
   const context = {
-    settings: {}, document: {createElement: tag => Object.assign(new Element(), {tag})},
+    settings: {}, document: {
+      createElement: tag => Object.assign(new Element(), {tag}),
+      createElementNS: (_namespace, tag) => Object.assign(new Element(), {tag}),
+    },
   };
   vm.createContext(context);
   vm.runInContext(source.slice(start, end), context);
@@ -41,6 +44,176 @@ test("section icons render uploaded images and preserve legacy symbols", () => {
   assert.equal(legacy.tag, "span");
   assert.equal(legacy.textContent, "legacy");
   assert.equal(iconFor({}).className, "widget-section-name");
+  const disclosure = context.renderWidgetSection({id: "section", name: "Section", collapsed: true}, []).children[0].children[0].children[0];
+  assert.equal(disclosure.tag, "svg");
+  assert.equal(disclosure.children[0].attributes.d, "m9 6 6 6-6 6");
+});
+
+test("section toggle uses one static icon", () => {
+  const template = fs.readFileSync(path.join(__dirname, "templates", "index.html"), "utf8");
+  const button = template.match(/<button id="sections-toggle-button"[\s\S]*?<\/button>/)?.[0];
+  assert.ok(button);
+  assert.equal((button.match(/<svg\b/g) || []).length, 1);
+  assert.doesNotMatch(button, /\shidden(?:\s|=|>)/);
+  assert.match(button, /title="expand\/collapse all sections"/);
+});
+
+test("section toggle persists the current page and switches its next action", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const start = source.indexOf("function renderSectionToggle(");
+  const end = source.indexOf("\nfunction renderWidgetColumn(", start);
+  assert.ok(start >= 0 && end > start);
+  const elements = Object.fromEntries([
+    "#sections-toggle-button", "#sections-menu-button",
+  ].map(id => [id, new Element()]));
+  elements["#sections-toggle-button"].title = "expand/collapse all sections";
+  const changes = [];
+  const context = {
+    $: selector => elements[selector],
+    widgets: [
+      {id: "one", type: "section", page: 0},
+      {id: "two", type: "section", page: 0, collapsed: true},
+      {id: "elsewhere", type: "section", page: 1},
+      {id: "widget", type: "shortcut", page: 0},
+    ],
+    activeWidgetPage: 0, collapseAllSectionsNextByPage: new Map(), updatingAllSections: false,
+    updateWidget: async (section, shouldRender) => {
+      changes.push([section.id, section.collapsed, shouldRender]);
+      context.widgets = context.widgets.map(widget => widget.id === section.id ? section : widget);
+    },
+    render: () => context.renderSectionToggle(),
+    alert: message => { throw new Error(message); },
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end), context);
+  context.renderSectionToggle();
+  assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Collapse all sections");
+  await context.toggleAllWidgetSections();
+  assert.deepEqual(changes, [["one", true, false]]);
+  assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Expand all sections");
+  assert.equal(elements["#sections-toggle-button"].title, "expand/collapse all sections");
+  context.activeWidgetPage = 1;
+  context.renderSectionToggle();
+  assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Collapse all sections");
+  await context.toggleAllWidgetSections();
+  assert.deepEqual(changes[1], ["elsewhere", true, false]);
+  context.activeWidgetPage = 0;
+  context.renderSectionToggle();
+  assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Expand all sections");
+  await context.toggleAllWidgetSections();
+  assert.deepEqual(changes.slice(2), [["one", false, false], ["two", false, false]]);
+  assert.equal(context.widgets[2].collapsed, true);
+  assert.equal(elements["#sections-menu-button"].textContent, "Collapse all sections");
+  context.activeWidgetPage = 1;
+  context.renderSectionToggle();
+  assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Expand all sections");
+  context.activeWidgetPage = 2;
+  context.renderSectionToggle();
+  assert.equal(elements["#sections-toggle-button"].disabled, true);
+});
+
+test("section toggle reports partial failures and keeps the failed action available", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const start = source.indexOf("function renderSectionToggle(");
+  const end = source.indexOf("\nfunction renderWidgetColumn(", start);
+  const elements = Object.fromEntries([
+    "#sections-toggle-button", "#sections-menu-button",
+  ].map(id => [id, new Element()]));
+  const messages = [];
+  const context = {
+    $: selector => elements[selector],
+    widgets: [{id: "one", type: "section", page: 0}, {id: "two", type: "section", page: 0}],
+    activeWidgetPage: 0, collapseAllSectionsNextByPage: new Map(), updatingAllSections: false,
+    updateWidget: async section => {
+      if (section.id === "two") throw new Error("Update failed");
+      context.widgets = context.widgets.map(widget => widget.id === section.id ? section : widget);
+    },
+    render: () => context.renderSectionToggle(),
+    alert: message => messages.push(message),
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end), context);
+  await context.toggleAllWidgetSections();
+  assert.deepEqual(messages, ["Update failed"]);
+  assert.equal(context.widgets[0].collapsed, true);
+  assert.equal(context.widgets[1].collapsed, undefined);
+  assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Collapse all sections");
+  assert.equal(elements["#sections-toggle-button"].disabled, false);
+});
+
+test("page changes during a section update retain each page's action", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const start = source.indexOf("function renderSectionToggle(");
+  const end = source.indexOf("\nfunction renderWidgetColumn(", start);
+  const elements = Object.fromEntries([
+    "#sections-toggle-button", "#sections-menu-button",
+  ].map(id => [id, new Element()]));
+  let finishUpdate;
+  const context = {
+    $: selector => elements[selector],
+    widgets: [{id: "one", type: "section", page: 0}, {id: "two", type: "section", page: 1}],
+    activeWidgetPage: 0, collapseAllSectionsNextByPage: new Map(), updatingAllSections: false,
+    updateWidget: section => new Promise(resolve => {
+      finishUpdate = () => {
+        context.widgets = context.widgets.map(widget => widget.id === section.id ? section : widget);
+        resolve();
+      };
+    }),
+    render: () => context.renderSectionToggle(),
+    alert: message => { throw new Error(message); },
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end), context);
+  const update = context.toggleAllWidgetSections();
+  context.activeWidgetPage = 1;
+  context.renderSectionToggle();
+  assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Collapse all sections");
+  assert.equal(elements["#sections-toggle-button"].disabled, true);
+  finishUpdate();
+  await update;
+  assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Collapse all sections");
+  assert.equal(elements["#sections-toggle-button"].disabled, false);
+  context.activeWidgetPage = 0;
+  context.renderSectionToggle();
+  assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Expand all sections");
+});
+
+test("individual section toggles update the page action when all sections agree", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const start = source.indexOf("function renderSectionToggle(");
+  const end = source.indexOf("\nfunction renderWidgetColumn(", start);
+  const sectionStart = source.indexOf("function renderWidgetSection(");
+  const sectionEnd = source.indexOf("\nfunction ", sectionStart + 1);
+  const elements = Object.fromEntries([
+    "#sections-toggle-button", "#sections-menu-button",
+  ].map(id => [id, new Element()]));
+  const context = {
+    $: selector => elements[selector], settings: {},
+    document: {createElement: () => new Element(), createElementNS: () => new Element()},
+    widgets: [
+      {id: "one", type: "section", page: 0, name: "First", collapsed: true},
+      {id: "two", type: "section", page: 0, name: "Second", collapsed: true},
+    ],
+    activeWidgetPage: 0, collapseAllSectionsNextByPage: new Map(), updatingAllSections: false,
+    updateWidget: async section => {
+      context.widgets = context.widgets.map(widget => widget.id === section.id ? section : widget);
+    },
+    render: () => context.renderSectionToggle(),
+    bindWidgetDropZone: () => {},
+    alert: message => { throw new Error(message); },
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end) + source.slice(sectionStart, sectionEnd), context);
+  context.renderSectionToggle();
+  assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Collapse all sections");
+  await context.renderWidgetSection(context.widgets[0], context.widgets).children[0].children[0].onclick();
+  assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Collapse all sections");
+  await context.renderWidgetSection(context.widgets[1], context.widgets).children[0].children[0].onclick();
+  assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Collapse all sections");
+  await context.renderWidgetSection(context.widgets[0], context.widgets).children[0].children[0].onclick();
+  assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Collapse all sections");
+  await context.renderWidgetSection(context.widgets[1], context.widgets).children[0].children[0].onclick();
+  assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Expand all sections");
 });
 
 test("consecutive sections form separate grid groups while drop order stays flat", () => {
@@ -93,7 +266,7 @@ test("dropping on a grouped section uses the containing column and flat position
   const moves = [];
   const column = {dataset: {widgetSide: "right"}};
   const context = {
-    settings: {}, document: {createElement: () => new Element()},
+    settings: {}, document: {createElement: () => new Element(), createElementNS: () => new Element()},
     widgets: [{id: "moving", type: "section"}], draggedWidgetId: "moving",
     widgetDropItems: () => [wrapper],
     moveWidgetToPosition: async (...args) => moves.push(args),
@@ -139,6 +312,7 @@ test("section editor uploads, clears and retries a failed new icon without creat
     },
     resetWidgetIcon: async id => calls.push({reset: id}),
     load: async () => {},
+    rememberUniformSectionState: () => {},
   };
   vm.createContext(context);
   vm.runInContext(source.slice(start, end), context);
@@ -265,7 +439,8 @@ test("header actions open settings and add dialogs and close the menu", async ()
 
   const elements = Object.fromEntries([
     "#settings-button", "#mobile-actions-button", ".actions",
-    "#add-button", "#add-menu-button", "#settings-dialog", "#add-menu-dialog",
+    "#add-button", "#add-menu-button", "#sections-toggle-button", "#sections-menu-button",
+    "#settings-dialog", "#add-menu-dialog",
   ].map(selector => [selector, new Element()]));
   const openClasses = new Set();
   elements[".actions"].classList = {
@@ -288,6 +463,7 @@ test("header actions open settings and add dialogs and close the menu", async ()
     $: selector => elements[selector],
     document: { addEventListener: (_, handler) => { documentClick = handler; } },
     openSettings: async () => {},
+    toggleAllWidgetSections: () => {},
   };
   vm.createContext(context);
   vm.runInContext(source.slice(start, end) + source.slice(addStart, addEnd), context);

@@ -61,9 +61,10 @@ Keep the frontend dependency-free and the runtime lightweight.
   folder hierarchy.
 - Browser extension sync supports merging or replacement. Replacement
   atomically replaces bookmark records, preserves order and duplicate names,
-  and reports the number of skipped unsupported bookmark URLs. Sync must stay
-  on the configured exact origin, use isolated script execution, and reject
-  request redirects.
+  retains icons for matching folder paths (matching duplicate siblings in
+  order), and reports the number of skipped unsupported bookmark URLs. Sync
+  must stay on the configured exact origin, use isolated script execution, and
+  reject request redirects.
 - The confirmed **Delete all bookmarks** action in **Settings → General**
   removes bookmark and folder records plus cached favicons, but leaves settings
   and other application data intact.
@@ -97,6 +98,8 @@ Keep the frontend dependency-free and the runtime lightweight.
 - Widget sections are non-nested containers stored with widget configurations.
   Keep their contents, placement, and collapse state persistent; moving a
   section moves its contents, while deletion can retain or remove those items.
+  The header toggle collapses or expands all sections on the current page,
+  tracks its next action per page, and starts with collapse on page load.
   Section icons use custom image uploads and can be cleared; retain support for
   previously saved symbol icons. Sections occupy rows separate from widgets and
   shortcuts; consecutive sections may share a row when their widths permit.
@@ -119,7 +122,8 @@ Keep the frontend dependency-free and the runtime lightweight.
 - On the main page, keep bookmarks centered with transparent widget areas to
   either side; on numbered pages, widgets use the full content width. Apply
   appearance styling to each widget card, not to the widget-area containers,
-  and stack widgets below bookmarks on mobile.
+  and stack widgets below bookmarks on mobile. At widths up to 820px, bookmarks,
+  widgets, shortcuts, and widget sections use the full available width.
 - Keep widget creation in the shared type picker, display-field selection as
   checkboxes capped at four, and drag/drop available over both cards and empty
   widget-grid space. Tracearr summaries must omit bandwidth metrics; stream

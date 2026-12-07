@@ -314,7 +314,7 @@ func TestImportMergesAndAppliesImportedOrdering(t *testing.T) {
 	workID := int64(1)
 	state := defaultState()
 	state.Nodes = map[int64]Node{
-		1: {ID: 1, Kind: "folder", Name: "Work", SortOrder: 0},
+		1: {ID: 1, Kind: "folder", Name: "Work", Icon: "/icons/work.svg", SortOrder: 0},
 		2: {ID: 2, ParentID: &workID, Kind: "bookmark", Name: "First", URL: "https://example.com/first", SortOrder: 0},
 		3: {ID: 3, ParentID: &workID, Kind: "bookmark", Name: "Second", URL: "https://example.com/second", SortOrder: 1},
 		4: {ID: 4, ParentID: &workID, Kind: "bookmark", Name: "Untouched child", URL: "https://example.com/untouched-child", SortOrder: 2},
@@ -343,6 +343,91 @@ func TestImportMergesAndAppliesImportedOrdering(t *testing.T) {
 	}
 	if !reflect.DeepEqual(childNames, []string{"Second", "New", "First", "Untouched child"}) {
 		t.Fatalf("unexpected merged folder ordering: %v", childNames)
+	}
+	if state.Nodes[workID].Icon != "/icons/work.svg" {
+		t.Fatalf("merge lost folder icon: %+v", state.Nodes[workID])
+	}
+}
+
+func TestReplaceImportPreservesMatchingFolderIcons(t *testing.T) {
+	oldStore, oldDataDir, oldFaviconDir := appStore, dataDir, faviconDir
+	dataDir = t.TempDir()
+	faviconDir = filepath.Join(dataDir, "favicons")
+	store, err := openStore(dataDir)
+	if err != nil {
+		dataDir, faviconDir = oldDataDir, oldFaviconDir
+		t.Fatal(err)
+	}
+	appStore = store
+	t.Cleanup(func() {
+		_ = store.db.Close()
+		appStore, dataDir, faviconDir = oldStore, oldDataDir, oldFaviconDir
+	})
+	if err := os.MkdirAll(faviconDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	favicon := filepath.Join(faviconDir, "shared.ico")
+	if err := os.WriteFile(favicon, []byte("icon"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	firstID, secondID, otherID := int64(1), int64(2), int64(5)
+	if err := store.Update(func(state *AppState) error {
+		state.Nodes = map[int64]Node{
+			1: {ID: 1, Kind: "folder", Name: "Same", Icon: "/favicons/shared.ico", SortOrder: 0},
+			2: {ID: 2, Kind: "folder", Name: "Same", Icon: "https://example.com/second.svg", SortOrder: 1},
+			3: {ID: 3, ParentID: &firstID, Kind: "folder", Name: "Nested", Icon: "/icons/nested-first.svg"},
+			4: {ID: 4, ParentID: &secondID, Kind: "folder", Name: "Nested", Icon: "/icons/nested-second.svg"},
+			5: {ID: 5, Kind: "folder", Name: "Other", Icon: "/icons/other.svg", SortOrder: 2},
+			6: {ID: 6, ParentID: &otherID, Kind: "folder", Name: "Nested", Icon: "/icons/other-nested.svg"},
+			7: {ID: 7, Kind: "bookmark", Name: "Was bookmark", URL: "https://example.com", Favicon: "/favicons/shared.ico", SortOrder: 3},
+		}
+		state.NextID = 8
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	file, err := form.CreateFormFile("file", "bookmarks.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = io.WriteString(file, `<DL><DT><H3>Favorites Bar</H3><DL><DT><H3>Same</H3><DL><DT><H3>Nested</H3><DL></DL></DL><DT><H3>Same</H3><DL><DT><H3>Nested</H3><DL></DL></DL><DT><H3>New</H3><DL><DT><H3>Nested</H3><DL></DL></DL><DT><H3>Was bookmark</H3><DL></DL></DL></DL>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := form.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/import/replace", &body)
+	req.Header.Set("Content-Type", form.FormDataContentType())
+	response := httptest.NewRecorder()
+	importHandler(response, req)
+	if response.Code != http.StatusOK {
+		t.Fatalf("replacement returned %d: %s", response.Code, response.Body.String())
+	}
+
+	state := store.Snapshot()
+	nodes := sortedNodes(state)
+	if len(nodes) != 7 {
+		t.Fatalf("unexpected replacement nodes: %+v", nodes)
+	}
+	wantRootIcons := []string{"/favicons/shared.ico", "https://example.com/second.svg", "/static/icons/folder.svg", "/static/icons/folder.svg"}
+	for i, icon := range wantRootIcons {
+		if nodes[i].ParentID != nil || nodes[i].Icon != icon {
+			t.Fatalf("root folder %d: got %+v, want icon %q", i, nodes[i], icon)
+		}
+	}
+	wantNestedIcons := []string{"/icons/nested-first.svg", "/icons/nested-second.svg", "/static/icons/folder.svg"}
+	for i, icon := range wantNestedIcons {
+		node := nodes[i+len(wantRootIcons)]
+		if node.ParentID == nil || *node.ParentID != nodes[i].ID || node.Icon != icon {
+			t.Fatalf("nested folder %d: got %+v, want icon %q under %d", i, node, icon, nodes[i].ID)
+		}
+	}
+	if _, err := os.Stat(favicon); err != nil {
+		t.Fatalf("replacement removed a favicon used as a folder icon: %v", err)
 	}
 }
 

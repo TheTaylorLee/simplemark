@@ -18,6 +18,8 @@ const BUILTIN_ICON_URL = "/static/default-icon.svg?v=2";
 let draggedWidgetId = null;
 let editingSectionId = null;
 let deletingSectionId = null;
+const collapseAllSectionsNextByPage = new Map();
+let updatingAllSections = false;
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -191,6 +193,7 @@ function renderWidgets() {
   const pageWidgets = widgets
     .filter(widget => widget.page === activeWidgetPage)
     .sort((a, b) => a.sortOrder - b.sortOrder);
+  renderSectionToggle();
   const leftList = $("#left-widget-list");
   const rightList = $("#right-widget-list");
   const fullList = $("#page-widget-list");
@@ -209,6 +212,52 @@ function renderWidgets() {
   renderWidgetItems(column, pageWidgets);
   fullList.appendChild(column);
   bindWidgetDropZone(column, activeWidgetPage, "");
+}
+
+function renderSectionToggle() {
+  if (!updatingAllSections && collapseAllSectionsNextByPage.has(activeWidgetPage)) {
+    rememberUniformSectionState(activeWidgetPage);
+  }
+  const collapseAllSectionsNext = collapseAllSectionsNextByPage.get(activeWidgetPage) ?? true;
+  const label = `${collapseAllSectionsNext ? "Collapse" : "Expand"} all sections`;
+  const disabled = updatingAllSections || !widgets.some(widget => widget.type === "section" && widget.page === activeWidgetPage);
+  const button = $("#sections-toggle-button");
+  button.setAttribute("aria-label", label);
+  button.disabled = disabled;
+  $("#sections-menu-button").textContent = label;
+  $("#sections-menu-button").disabled = disabled;
+}
+
+function rememberUniformSectionState(page) {
+  const sections = widgets.filter(widget => widget.type === "section" && widget.page === page);
+  if (sections.length && sections.every(section => Boolean(section.collapsed))) {
+    collapseAllSectionsNextByPage.set(page, false);
+  } else if (sections.length && sections.every(section => !section.collapsed)) {
+    collapseAllSectionsNextByPage.set(page, true);
+  }
+}
+
+async function toggleAllWidgetSections() {
+  if (updatingAllSections) return;
+  const page = activeWidgetPage;
+  const collapse = collapseAllSectionsNextByPage.get(page) ?? true;
+  const sections = widgets.filter(widget => widget.type === "section" && widget.page === page);
+  if (!sections.length) return;
+  updatingAllSections = true;
+  renderSectionToggle();
+  try {
+    for (const section of sections) {
+      if (Boolean(section.collapsed) !== collapse) {
+        await updateWidget({...section, collapsed: collapse}, false);
+      }
+    }
+    collapseAllSectionsNextByPage.set(page, !collapse);
+  } catch (error) {
+    alert(error.message);
+  } finally {
+    updatingAllSections = false;
+    render();
+  }
 }
 
 function renderWidgetColumn(list, items, label, side) {
@@ -248,9 +297,14 @@ function renderWidgetSection(section, items) {
   toggle.type = "button";
   toggle.className = "widget-section-toggle";
   toggle.setAttribute("aria-expanded", String(!section.collapsed));
-  const disclosure = document.createElement("span");
-  disclosure.textContent = section.collapsed ? "▸" : "▾";
+  const disclosure = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  disclosure.classList.add("action-icon", "widget-section-disclosure");
+  disclosure.setAttribute("viewBox", "0 0 24 24");
   disclosure.setAttribute("aria-hidden", "true");
+  disclosure.setAttribute("focusable", "false");
+  const chevron = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  chevron.setAttribute("d", section.collapsed ? "m9 6 6 6-6 6" : "m6 9 6 6 6-6");
+  disclosure.appendChild(chevron);
   toggle.appendChild(disclosure);
   if (section.customIcon || section.icon) {
     const icon = document.createElement(section.customIcon ? "img" : "span");
@@ -270,7 +324,9 @@ function renderWidgetSection(section, items) {
   toggle.appendChild(name);
   toggle.onclick = async () => {
     try {
-      await updateWidget({...section, collapsed: !section.collapsed});
+      await updateWidget({...section, collapsed: !section.collapsed}, false);
+      rememberUniformSectionState(section.page);
+      render();
     } catch (error) {
       alert(error.message);
     }
@@ -1075,7 +1131,7 @@ async function moveWidgetToPosition(movingID, page, position, side = "", section
   }
 }
 
-async function updateWidget(widget) {
+async function updateWidget(widget, shouldRender = true) {
   const existing = widgets.find(item => item.id === widget.id);
   invalidateWidgetCache(existing || widget);
   const response = await api(`/api/widgets/${encodeURIComponent(widget.id)}`, {
@@ -1084,7 +1140,7 @@ async function updateWidget(widget) {
     body: JSON.stringify(widget),
   });
   widgets = widgets.map(item => item.id === widget.id ? response : item);
-  render();
+  if (shouldRender) render();
 }
 
 async function resizeWidget(widget, width, height) {
@@ -2268,6 +2324,8 @@ function openWidgetDialog(type, widget = null, page = pendingWidgetPage, clone =
 
 $("#add-button").onclick = () => $("#add-menu-dialog").showModal();
 $("#add-menu-button").onclick = () => $("#add-menu-dialog").showModal();
+$("#sections-toggle-button").onclick = toggleAllWidgetSections;
+$("#sections-menu-button").onclick = toggleAllWidgetSections;
 $("#add-bookmark-choice").onclick = () => {
   $("#add-menu-dialog").close();
   openNodeDialog(null, null, false, "bookmark");
@@ -2340,6 +2398,9 @@ $("#widget-section-form").onsubmit = async event => {
   editingSectionId = saved.id;
   if (existing) widgets = widgets.map(widget => widget.id === saved.id ? saved : widget);
   else widgets.push(saved);
+  if (existing && Boolean(existing.collapsed) !== Boolean(saved.collapsed)) {
+    rememberUniformSectionState(saved.page);
+  }
   try {
     if (iconFile) await uploadWidgetIcon(saved.id, iconFile);
     else if (removeIcon && existing?.customIcon) await resetWidgetIcon(saved.id);
