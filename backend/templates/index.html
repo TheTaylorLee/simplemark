@@ -77,6 +77,15 @@
     <form id="widget-section-form">
       <h2 id="widget-section-title">Add widget section</h2>
       <label>Section title<input id="widget-section-name" maxlength="120" required></label>
+      <label>Icon (optional)<input id="widget-section-icon" maxlength="32" placeholder="Emoji or symbol"></label>
+      <label>Width (columns)
+        <select id="widget-section-width">
+          <option value="1">1</option>
+          <option value="2">2</option>
+          <option value="3">3</option>
+          <option value="4">4</option>
+        </select>
+      </label>
       <label class="settings-checkbox"><input id="widget-section-collapsed" type="checkbox">Collapsed by default</label>
       <div class="dialog-actions"><button type="button" data-close>Cancel</button><button type="submit">Save</button></div>
     </form>
