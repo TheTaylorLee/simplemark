@@ -1,5 +1,9 @@
 # Agent Guide
 
+At the beginning of every session, read `.agent-local-instructions.md` when present
+and follow its project-specific directions alongside this guide, subject to the
+data-safety requirements below.
+
 ## Project
 
 Simplemark is a single-container bookmark manager. The server is Go 1.23, the

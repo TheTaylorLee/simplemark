@@ -56,12 +56,13 @@ type WidgetOption struct {
 }
 
 type WidgetDefinition struct {
-	Type          string         `json:"type"`
-	Name          string         `json:"name"`
-	Category      string         `json:"category"`
-	Options       []WidgetOption `json:"options"`
-	DefaultFields []WidgetField  `json:"defaultFields,omitempty"`
-	FieldHelp     string         `json:"fieldHelp,omitempty"`
+	Type           string         `json:"type"`
+	Name           string         `json:"name"`
+	Category       string         `json:"category"`
+	Options        []WidgetOption `json:"options"`
+	DefaultFields  []WidgetField  `json:"defaultFields,omitempty"`
+	OptionalFields []WidgetField  `json:"optionalFields,omitempty"`
+	FieldHelp      string         `json:"fieldHelp,omitempty"`
 }
 
 type WidgetConfig struct {
@@ -73,6 +74,7 @@ type WidgetConfig struct {
 	Side       string            `json:"side,omitempty"`
 	SectionID  string            `json:"sectionId,omitempty"`
 	Collapsed  bool              `json:"collapsed,omitempty"`
+	Icon       string            `json:"icon,omitempty"`
 	Width      int               `json:"width"`
 	Height     int               `json:"height"`
 	Fields     []WidgetField     `json:"fields"`
@@ -1463,6 +1465,12 @@ func validateWidgetConfig(widget WidgetConfig) error {
 		}
 		if widget.Page < 0 || widget.Page > maxWidgetPage || (widget.Side != "" && widget.Side != "left" && widget.Side != "right") || widget.SectionID != "" {
 			return errors.New("Invalid section placement")
+		}
+		if widget.Width < 1 || widget.Width > 4 {
+			return errors.New("Section width must be between 1 and 4 columns")
+		}
+		if len(widget.Icon) > 128 {
+			return errors.New("Section icon must be 128 bytes or fewer")
 		}
 		return nil
 	}

@@ -105,7 +105,7 @@ func TestWidgetSectionPersistenceAndValidation(t *testing.T) {
 	})
 	response := httptest.NewRecorder()
 	widgetConfigsHandler(response, httptest.NewRequest(http.MethodPost, "/api/widgets",
-		strings.NewReader(`{"type":"section","name":"Services","page":0,"side":"left","width":4,"height":1,"collapsed":true}`)))
+		strings.NewReader(`{"type":"section","name":"Services","icon":"🔧","page":0,"side":"left","width":2,"height":1,"collapsed":true}`)))
 	if response.Code != http.StatusCreated {
 		t.Fatalf("create section: %d %s", response.Code, response.Body.String())
 	}
@@ -114,11 +114,13 @@ func TestWidgetSectionPersistenceAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 	saved, err := widgetConfigs(appStore.Snapshot())
-	if err != nil || len(saved) != 1 || !saved[0].Collapsed || saved[0].Name != "Services" {
+	if err != nil || len(saved) != 1 || !saved[0].Collapsed || saved[0].Name != "Services" || saved[0].Icon != "🔧" || saved[0].Width != 2 {
 		t.Fatalf("section was not persisted: %+v %v", saved, err)
 	}
 	section.Collapsed = false
 	section.Name = "Renamed"
+	section.Icon = ""
+	section.Width = 3
 	payload, err := json.Marshal(section)
 	if err != nil {
 		t.Fatal(err)
@@ -129,8 +131,18 @@ func TestWidgetSectionPersistenceAndValidation(t *testing.T) {
 		t.Fatalf("update section: %d %s", response.Code, response.Body.String())
 	}
 	saved, err = widgetConfigs(appStore.Snapshot())
-	if err != nil || len(saved) != 1 || saved[0].Collapsed || saved[0].Name != "Renamed" {
+	if err != nil || len(saved) != 1 || saved[0].Collapsed || saved[0].Name != "Renamed" || saved[0].Icon != "" || saved[0].Width != 3 {
 		t.Fatalf("section update was not persisted: %+v %v", saved, err)
+	}
+	section.Width = 5
+	payload, err = json.Marshal(section)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response = httptest.NewRecorder()
+	widgetHandler(response, httptest.NewRequest(http.MethodPut, "/api/widgets/"+section.ID, strings.NewReader(string(payload))))
+	if response.Code != http.StatusBadRequest {
+		t.Fatalf("accepted invalid section width: %d %s", response.Code, response.Body.String())
 	}
 	response = httptest.NewRecorder()
 	body := fmt.Sprintf(`{"type":"shortcut","name":"Link","href":"https://example.com","page":0,"side":"right","sectionId":%q,"width":1,"height":1}`, section.ID)

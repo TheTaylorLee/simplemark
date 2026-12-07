@@ -164,3 +164,41 @@ test("header actions open settings and add dialogs and close the menu", async ()
   documentClick({ target: { closest: () => null } });
   assert.equal(elements["#mobile-actions-button"].attributes["aria-expanded"], "false");
 });
+
+test("clicking page content clears search while clicks in search controls preserve it", () => {
+  const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const start = source.indexOf('document.addEventListener("click", event => {\n  $("#context-menu")');
+  const end = source.indexOf('\ndocument.addEventListener("keydown", event => {', start);
+  assert.ok(start >= 0 && end > start);
+  const elements = Object.fromEntries(
+    ["#context-menu", "#widget-context-menu", "#search"].map(selector => [selector, new Element()]),
+  );
+  const timers = [];
+  let documentClick;
+  let renders = 0;
+  class ClickTarget extends Element {
+    constructor(matches) { super(); this.matches = matches; }
+    closest(selector) { return selector.includes(this.matches) ? this : null; }
+  }
+  const context = {
+    Element: ClickTarget,
+    $: selector => elements[selector],
+    document: { addEventListener: (_, handler) => { documentClick = handler; } },
+    window: { setTimeout: callback => timers.push(callback) },
+    render: () => { renders++; },
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end), context);
+
+  elements["#search"].value = "query";
+  documentClick({target: new ClickTarget("body")});
+  assert.equal(elements["#search"].value, "");
+  assert.equal(renders, 0);
+  timers.shift()();
+  assert.equal(renders, 1);
+
+  elements["#search"].value = "keep";
+  documentClick({target: new ClickTarget("#search")});
+  assert.equal(elements["#search"].value, "keep");
+  assert.equal(timers.length, 0);
+});

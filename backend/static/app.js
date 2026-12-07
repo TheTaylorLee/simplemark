@@ -228,7 +228,7 @@ function renderWidgetItems(column, items) {
 
 function renderWidgetSection(section, items) {
   const wrapper = document.createElement("section");
-  wrapper.className = "widget-section";
+  wrapper.className = `widget-section widget-width-${section.width || 4}`;
   wrapper.dataset.widgetId = section.id;
   const header = document.createElement("div");
   header.className = `service-widget widget-section-header${settings.glass_enabled === "true" ? "" : " no-glass"}`;
@@ -237,7 +237,21 @@ function renderWidgetSection(section, items) {
   toggle.type = "button";
   toggle.className = "widget-section-toggle";
   toggle.setAttribute("aria-expanded", String(!section.collapsed));
-  toggle.textContent = `${section.collapsed ? "▸" : "▾"} ${section.name}`;
+  const disclosure = document.createElement("span");
+  disclosure.textContent = section.collapsed ? "▸" : "▾";
+  disclosure.setAttribute("aria-hidden", "true");
+  toggle.appendChild(disclosure);
+  if (section.icon) {
+    const icon = document.createElement("span");
+    icon.className = "widget-section-icon";
+    icon.textContent = section.icon;
+    icon.setAttribute("aria-hidden", "true");
+    toggle.appendChild(icon);
+  }
+  const name = document.createElement("span");
+  name.className = "widget-section-name";
+  name.textContent = section.name;
+  toggle.appendChild(name);
   toggle.onclick = async () => {
     try {
       await updateWidget({...section, collapsed: !section.collapsed});
@@ -1264,9 +1278,14 @@ function openContext(event) {
   menu.style.top = `${Math.min(event.clientY, innerHeight - 150)}px`;
 }
 
-document.addEventListener("click", () => {
+document.addEventListener("click", event => {
   $("#context-menu").hidden = true;
   $("#widget-context-menu").hidden = true;
+  if (event.target instanceof Element && event.target.closest("#search, #clear-search")) return;
+  const search = $("#search");
+  if (!search.value) return;
+  search.value = "";
+  window.setTimeout(render, 0);
 });
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") {
@@ -1992,7 +2011,9 @@ function addWidgetFieldOptions(section, definition, widget) {
   const fields = new Map();
   const isKubernetes = definition.type === "portainer" &&
     (document.querySelector("#widget-form [name='kubernetes']")?.checked ?? widget?.options?.kubernetes === "true");
-  const candidateFields = [...(definition.defaultFields || []), ...(widget?.fields || [])].filter(field => {
+  const candidateFields = [
+    ...(definition.defaultFields || []), ...(definition.optionalFields || []), ...(widget?.fields || []),
+  ].filter(field => {
     if (definition.type !== "portainer") return true;
     return isKubernetes
       ? ["applications", "services", "namespaces"].includes(field.path)
@@ -2251,6 +2272,8 @@ function openWidgetSectionDialog(section = null) {
   editingSectionId = section?.id || null;
   $("#widget-section-title").textContent = section ? "Edit widget section" : "Add widget section";
   $("#widget-section-name").value = section?.name || "";
+  $("#widget-section-icon").value = section?.icon || "";
+  $("#widget-section-width").value = String(section?.width || 4);
   $("#widget-section-collapsed").checked = Boolean(section?.collapsed);
   $("#widget-section-dialog").showModal();
   $("#widget-section-name").focus();
@@ -2266,6 +2289,8 @@ $("#widget-section-form").onsubmit = async event => {
   const section = {
     ...(existing || {type: "section", page: activeWidgetPage, side: activeWidgetPage === 0 ? "left" : "", width: 4, height: 1}),
     name: $("#widget-section-name").value.trim(),
+    icon: $("#widget-section-icon").value.trim(),
+    width: Number($("#widget-section-width").value),
     collapsed: $("#widget-section-collapsed").checked,
   };
   if (!section.name) {

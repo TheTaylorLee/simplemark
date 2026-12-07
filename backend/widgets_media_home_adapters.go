@@ -89,6 +89,9 @@ func init() {
 			{Label: "Region", Path: "region"},
 			{Label: "Country", Path: "country"},
 		},
+		OptionalFields: []WidgetField{
+			{Label: "Forwarded port", Path: "port_forwarded"},
+		},
 		FieldHelp: "Requires Gluetun's HTTP control server. To display port_forwarded, the matching route must be enabled in Gluetun.",
 	}, fetchGluetunWidgetData)
 }

@@ -133,6 +133,12 @@ func TestNetAlertXWidgetAdapterSelectsVersionAndMapsTotals(t *testing.T) {
 }
 
 func TestGluetunWidgetAdapterMapsPublicIPAndPortForward(t *testing.T) {
+	definition := widgetDefinitionByType["gluetun"]
+	if len(definition.DefaultFields) != 3 || len(definition.OptionalFields) != 1 ||
+		definition.OptionalFields[0].Label != "Forwarded port" || definition.OptionalFields[0].Path != "port_forwarded" {
+		t.Fatalf("Gluetun optional forwarded-port field = %+v", definition.OptionalFields)
+	}
+
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-API-Key") != "gluetun-key" {
 			t.Errorf("Gluetun API key header = %q", r.Header.Get("X-API-Key"))
