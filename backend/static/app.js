@@ -141,11 +141,19 @@ function renderWidgetPages() {
     button.setAttribute("aria-label", `Widget page ${page - 1}`);
     button.setAttribute("aria-current", String(activeWidgetPage === page));
     button.onclick = () => {
-      activeWidgetPage = page;
+      setActiveWidgetPage(page);
       render();
     };
     bindWidgetPageDropTarget(button, page);
     nav.appendChild(button);
+  }
+}
+
+function setActiveWidgetPage(page) {
+  activeWidgetPage = page;
+  for (const widget of widgets.filter(item => item.page === page)) {
+    const cached = widgetDataCache.get(widgetCacheKey(widget));
+    if (cached) cached.time = 0;
   }
 }
 
@@ -169,7 +177,7 @@ bindWidgetPageDropTarget(homeButton, 0);
 homeButton.onclick = event => {
   if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button !== 0) return;
   event.preventDefault();
-  activeWidgetPage = 0;
+  setActiveWidgetPage(0);
   render();
 };
 
@@ -181,7 +189,7 @@ document.addEventListener("keydown", event => {
   const page = match ? Number(match[1]) + 1 : 0;
   if (page > Number(settings.widget_pages || 0)) return;
   event.preventDefault();
-  activeWidgetPage = page;
+  setActiveWidgetPage(page);
   render();
 });
 
@@ -649,6 +657,7 @@ for (const panel of document.querySelectorAll(".widget-area")) {
 
 const widgetDataCache = new Map();
 const widgetCacheGeneration = new Map();
+const widgetDataTargets = new Map();
 function widgetCacheKey(widget) {
   return JSON.stringify({
     id: widget.id,
@@ -662,6 +671,7 @@ function invalidateWidgetCache(widget) {
   if (!widget) return;
   if (widget.id) {
     widgetDataCache.delete(widgetCacheKey(widget));
+    widgetDataTargets.delete(widget.id);
     widgetCacheGeneration.set(widget.id, (widgetCacheGeneration.get(widget.id) || 0) + 1);
   }
   if (widget.type === "sonarr" || widget.type === "radarr") {
@@ -679,32 +689,39 @@ function widgetRefreshInterval(widget) {
 function scheduleWidgetRefresh(widget, target) {
   const refresh = async () => {
     if (!target.isConnected) return;
-    widgetDataCache.delete(widgetCacheKey(widget));
-    await loadWidgetData(widget, target);
+    await loadWidgetData(widget, target, true);
     window.setTimeout(refresh, widgetRefreshInterval(widget));
   };
   window.setTimeout(refresh, widgetRefreshInterval(widget));
 }
-async function loadWidgetData(widget, target) {
+async function loadWidgetData(widget, target, force = false) {
   const cacheKey = widgetCacheKey(widget);
-  const generation = widgetCacheGeneration.get(widget.id) || 0;
+  const previous = widgetDataTargets.get(widget.id);
+  widgetDataTargets.set(widget.id, { cacheKey, target });
   const cached = widgetDataCache.get(cacheKey);
-  if (cached && Date.now() - cached.time < widgetRefreshInterval(widget)) {
-    renderWidgetValues(target, cached.data);
-    return;
+  if (cached) {
+    if (previous?.target !== target || previous.cacheKey !== cacheKey) renderWidgetValues(target, cached.data);
+    if (!force && Date.now() - cached.time < widgetRefreshInterval(widget)) return;
   }
+  const generation = (widgetCacheGeneration.get(widget.id) || 0) + 1;
+  widgetCacheGeneration.set(widget.id, generation);
   try {
     const data = await api(`/api/widgets/${encodeURIComponent(widget.id)}/data`);
     if (generation !== (widgetCacheGeneration.get(widget.id) || 0)) return;
+    if (data.error) throw new Error(data.error);
     widgetDataCache.set(cacheKey, { time: Date.now(), data });
-    if (target.isConnected) renderWidgetValues(target, data);
+    const current = widgetDataTargets.get(widget.id);
+    if (current?.cacheKey === cacheKey && current.target.isConnected) renderWidgetValues(current.target, data);
   } catch (error) {
-    if (!target.isConnected || generation !== (widgetCacheGeneration.get(widget.id) || 0)) return;
-    target.replaceChildren();
+    const current = widgetDataTargets.get(widget.id);
+    if (current?.cacheKey !== cacheKey || !current.target.isConnected ||
+        generation !== (widgetCacheGeneration.get(widget.id) || 0)) return;
+    if (!cached) current.target.replaceChildren();
+    else current.target.querySelector(".widget-refresh-error")?.remove();
     const message = document.createElement("p");
-    message.className = "widget-error";
+    message.className = cached ? "widget-error widget-refresh-error" : "widget-error";
     message.textContent = error.message || "Unable to load widget data.";
-    target.appendChild(message);
+    current.target.appendChild(message);
   }
 }
 
@@ -877,8 +894,7 @@ function renderWidgetValues(target, data) {
               headers: {"Content-Type":"application/json"},
               body: JSON.stringify({sessionId: item.sessionId, command: item.paused ? "Unpause" : "Pause"}),
             });
-            widgetDataCache.delete(widgetCacheKey(widget));
-            await loadWidgetData(widget, target);
+            await loadWidgetData(widget, target, true);
           } catch (error) {
             alert(error.message);
           }
@@ -1123,7 +1139,7 @@ async function moveWidgetToPosition(movingID, page, position, side = "", section
       headers: {"Content-Type":"application/json"},
       body: JSON.stringify({id: movingID, page, side, sectionId, position}),
     });
-    activeWidgetPage = page;
+    setActiveWidgetPage(page);
     await load();
   } catch (error) {
     alert(error.message);

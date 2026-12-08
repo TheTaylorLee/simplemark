@@ -19,8 +19,120 @@ class Element {
   setAttribute(name, value) { this.attributes[name] = value; }
   addEventListener(name, handler) { this[`on${name}`] = handler; }
   closest() { return null; }
+  querySelector() { return null; }
   get childElementCount() { return this.children.length; }
 }
+
+function widgetLoadingContext() {
+  const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const navigationStart = source.indexOf("function setActiveWidgetPage(");
+  const navigationEnd = source.indexOf("\nfunction ", navigationStart + 1);
+  const cacheStart = source.indexOf("const widgetDataCache =");
+  const cacheEnd = source.indexOf("\nconst STREAM_STATE_ICONS", cacheStart);
+  assert.ok(navigationStart >= 0 && navigationEnd > navigationStart && cacheStart >= 0 && cacheEnd > cacheStart);
+  const requests = [];
+  const context = {
+    widgets: [{id: "home", type: "sonarr", page: 0}, {id: "page", type: "radarr", page: 1}],
+    activeWidgetPage: 0,
+    document: {createElement: () => new Element()},
+    window: {setTimeout() {}},
+    api: path => new Promise((resolve, reject) => requests.push({path, resolve, reject})),
+    renderWidgetValues: (target, data) => {
+      target.replaceChildren();
+      target.textContent = data.value;
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(navigationStart, navigationEnd) + source.slice(cacheStart, cacheEnd), context);
+  return {context, requests};
+}
+
+test("page navigation refreshes cached widgets while keeping their previous data", async () => {
+  const {context, requests} = widgetLoadingContext();
+  const home = Object.assign(new Element(), {isConnected: true});
+  const initial = context.loadWidgetData(context.widgets[0], home);
+  requests[0].resolve({value: "old"});
+  await initial;
+
+  context.setActiveWidgetPage(1);
+  const page = Object.assign(new Element(), {isConnected: true});
+  const pageLoad = context.loadWidgetData(context.widgets[1], page);
+  requests[1].resolve({value: "other page"});
+  await pageLoad;
+
+  context.setActiveWidgetPage(0);
+  const returned = Object.assign(new Element(), {isConnected: true});
+  const refresh = context.loadWidgetData(context.widgets[0], returned);
+  assert.equal(returned.textContent, "old");
+  assert.equal(requests.length, 3);
+  assert.equal(requests[2].path, "/api/widgets/home/data");
+  requests[2].resolve({value: "new"});
+  await refresh;
+  assert.equal(returned.textContent, "new");
+
+  const rerender = Object.assign(new Element(), {isConnected: true});
+  await context.loadWidgetData(context.widgets[0], rerender);
+  assert.equal(rerender.textContent, "new");
+  assert.equal(requests.length, 3);
+});
+
+test("widget refresh retains cached data on failure and reports the error", async () => {
+  const {context, requests} = widgetLoadingContext();
+  const target = Object.assign(new Element(), {isConnected: true});
+  const initial = context.loadWidgetData(context.widgets[0], target);
+  requests[0].resolve({value: "old"});
+  await initial;
+  const existingChild = new Element();
+  target.appendChild(existingChild);
+  const refresh = context.loadWidgetData(context.widgets[0], target, true);
+  assert.equal(target.children[0], existingChild);
+  requests[1].reject(new Error("Service unavailable"));
+  await refresh;
+  assert.equal(target.textContent, "old");
+  assert.equal(target.children[1].textContent, "Service unavailable");
+  assert.equal(target.children[1].className, "widget-error widget-refresh-error");
+
+  const returned = Object.assign(new Element(), {isConnected: true});
+  context.setActiveWidgetPage(0);
+  const retry = context.loadWidgetData(context.widgets[0], returned);
+  requests[2].resolve({error: "Upstream unavailable"});
+  await retry;
+  assert.equal(returned.textContent, "old");
+  assert.equal(returned.children[0].textContent, "Upstream unavailable");
+});
+
+test("widget refresh ignores older responses and updates the latest rendered target", async () => {
+  const {context, requests} = widgetLoadingContext();
+  const first = Object.assign(new Element(), {isConnected: true});
+  const initial = context.loadWidgetData(context.widgets[0], first);
+  requests[0].resolve({value: "old"});
+  await initial;
+  const older = context.loadWidgetData(context.widgets[0], first, true);
+  context.setActiveWidgetPage(0);
+  first.isConnected = false;
+  const second = Object.assign(new Element(), {isConnected: true});
+  const newer = context.loadWidgetData(context.widgets[0], second);
+  requests[1].resolve({value: "outdated"});
+  await older;
+  assert.equal(second.textContent, "old");
+
+  second.isConnected = false;
+  const latest = Object.assign(new Element(), {isConnected: true});
+  const rerender = context.loadWidgetData(context.widgets[0], latest);
+  requests[2].resolve({value: "new"});
+  await newer;
+  requests[3].resolve({value: "newest"});
+  await rerender;
+  assert.equal(latest.textContent, "newest");
+
+  const pending = context.loadWidgetData(context.widgets[0], latest, true);
+  latest.isConnected = false;
+  const replacement = Object.assign(new Element(), {isConnected: true});
+  await context.loadWidgetData(context.widgets[0], replacement);
+  requests[4].resolve({value: "after rerender"});
+  await pending;
+  assert.equal(replacement.textContent, "after rerender");
+});
 
 test("section icons render uploaded images and preserve legacy symbols", () => {
   const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
