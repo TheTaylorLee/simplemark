@@ -62,6 +62,9 @@ func TestBackupRoundTripRestoresSourceAuthentication(t *testing.T) {
 		state.Nodes[1] = Node{ID: 1, Kind: "bookmark", Name: "Source", URL: "https://example.com", Favicon: "/favicons/source.png"}
 		state.NextID = 2
 		state.Settings["future_setting"] = "future value"
+		state.Settings["toggle_bookmark_folders"] = "true"
+		state.Settings["bookmark_spacing"] = "compact"
+		state.Settings["widget_refresh_interval"] = "30"
 		return saveWidgetConfigs(state, []WidgetConfig{{ID: "test", Type: "customapi", Options: map[string]string{"api_key": "service-secret"}}})
 	}); err != nil {
 		t.Fatal(err)
@@ -120,6 +123,9 @@ func TestBackupRoundTripRestoresSourceAuthentication(t *testing.T) {
 	}
 	if err := appStore.Update(func(state *AppState) error {
 		state.Nodes = map[int64]Node{2: {ID: 2, Kind: "folder", Name: "Destination"}}
+		state.Settings["toggle_bookmark_folders"] = "false"
+		state.Settings["bookmark_spacing"] = "normal"
+		state.Settings["widget_refresh_interval"] = "10"
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -132,6 +138,15 @@ func TestBackupRoundTripRestoresSourceAuthentication(t *testing.T) {
 		t.Fatalf("restore: %d %s", restore.Code, restore.Body.String())
 	}
 	state := appStore.Snapshot()
+	if state.Settings["toggle_bookmark_folders"] != "true" {
+		t.Fatal("bookmark folder toggle setting not restored")
+	}
+	if state.Settings["bookmark_spacing"] != "compact" {
+		t.Fatal("bookmark spacing setting not restored")
+	}
+	if state.Settings["widget_refresh_interval"] != "30" {
+		t.Fatal("widget refresh interval not restored")
+	}
 	if !verifyAuthenticationPassword(state.Settings["auth_password_hash"], "source-password") || verifyAuthenticationPassword(state.Settings["auth_password_hash"], "destination-password") {
 		t.Fatal("source authentication not restored")
 	}
@@ -224,7 +239,7 @@ func TestRestoreLegacyBackupEncryptsSecretsAndKeepsLogin(t *testing.T) {
 	backupTestStore(t)
 	setupCredentials(t, "destination", "destination-password")
 	database := backupDatabase{Version: 1, Entries: []backupEntry{
-		{Key: []byte(settingKeyPrefix + widgetSettingsKey), Value: []byte(`[{"id":"one","type":"seerr","options":{"api_key":"legacy-secret","endpoint":"https://example.test"}}]`)},
+		{Key: []byte(settingKeyPrefix + widgetSettingsKey), Value: []byte(`[{"id":"one","type":"seerr","options":{"api_key":"legacy-secret","endpoint":"https://example.test"}},{"id":"two","name":"Custom","type":"customapi","width":4,"height":1,"options":{"endpoint":"https://example.test","refresh_interval":"12000"}}]`)},
 	}}
 	raw, err := json.Marshal(database)
 	if err != nil {
@@ -247,12 +262,27 @@ func TestRestoreLegacyBackupEncryptsSecretsAndKeepsLogin(t *testing.T) {
 		t.Fatalf("legacy restore: %d %s", response.Code, response.Body.String())
 	}
 	settings := appStore.Snapshot().Settings
+	if settings["toggle_bookmark_folders"] != "false" {
+		t.Fatal("legacy backup should default the bookmark folder toggle to off")
+	}
+	if settings["bookmark_spacing"] != "normal" {
+		t.Fatal("legacy backup should default bookmark spacing to normal")
+	}
+	if settings["widget_refresh_interval"] != "10" {
+		t.Fatal("legacy backup should default widget refresh interval to 10 seconds")
+	}
 	if !verifyAuthenticationPassword(settings["auth_password_hash"], "destination-password") || strings.Contains(settings[widgetSettingsKey], "legacy-secret") {
 		t.Fatal("legacy restore changed the login or stored plaintext")
 	}
 	widgets, err := widgetConfigs(appStore.Snapshot())
-	if err != nil || len(widgets) != 1 || widgets[0].Options["api_key"] != "legacy-secret" {
+	if err != nil || len(widgets) != 2 || widgets[0].Options["api_key"] != "legacy-secret" {
 		t.Fatalf("legacy secret not restored: %#v %v", widgets, err)
+	}
+	if widgets[1].Options["refresh_interval"] != "12000" {
+		t.Fatal("legacy Custom API refresh interval not restored")
+	}
+	if err := validateWidgetConfig(widgets[1]); err != nil {
+		t.Fatalf("restored legacy Custom API widget cannot be edited: %v", err)
 	}
 }
 

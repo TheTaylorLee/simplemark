@@ -228,7 +228,6 @@ var widgetDefinitionByType = func() map[string]WidgetDefinition {
 		Type: "customapi", Name: "Custom API", Category: "General",
 		Options: []WidgetOption{
 			{Name: "endpoint", Label: "API URL", Type: "url", Required: true},
-			{Name: "refresh_interval", Label: "Refresh interval (milliseconds)", Type: "number", Default: "10000", Min: 1000, Max: 3600000, Step: 1000},
 			{Name: "username", Label: "Username", Type: "text"},
 			{Name: "password", Label: "Password", Type: "password", Secret: true},
 			{Name: "method", Label: "HTTP method", Type: "select", Default: "GET", Choices: []string{"GET", "POST", "PUT", "PATCH", "DELETE"}},
@@ -1618,6 +1617,15 @@ func validateWidgetConfig(widget WidgetConfig) error {
 		}
 		if !known && widget.Type == "komodo" && key == "mode" {
 			known = containsString([]string{"containers", "stacks", "summary"}, value)
+		}
+		if !known && widget.Type == "customapi" && key == "refresh_interval" {
+			known = true
+			if value != "" {
+				number, err := strconv.ParseFloat(value, 64)
+				if err != nil || number < 1000 || number > 3600000 {
+					return errors.New("Widget option contains an invalid number")
+				}
+			}
 		}
 		if !known {
 			return errors.New("Widget contains an unsupported option")

@@ -96,6 +96,75 @@ func TestWidgetSectionPlacementAndDeletion(t *testing.T) {
 	}
 }
 
+func TestWidgetSectionEditMovesContentsBetweenPages(t *testing.T) {
+	oldStore := appStore
+	store, err := openStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	appStore = store
+	t.Cleanup(func() {
+		_ = store.db.Close()
+		appStore = oldStore
+	})
+	initial := []WidgetConfig{
+		{ID: "section", Type: "section", Name: "Section", Page: 0, Side: "right", SortOrder: 0, Width: 4, Height: 1, CustomIcon: "section.svg"},
+		{ID: "widget", Type: "feed", Name: "Feed", Page: 0, Side: "right", SectionID: "section", SortOrder: 1},
+		{ID: "shortcut", Type: "shortcut", Name: "Shortcut", Page: 0, Side: "right", SectionID: "section", SortOrder: 2},
+		{ID: "home", Type: "shortcut", Name: "Home", Page: 0, Side: "left", SortOrder: 3},
+		{ID: "destination", Type: "shortcut", Name: "Destination", Page: 2, SortOrder: 0},
+	}
+	if err := appStore.Update(func(state *AppState) error { return saveWidgetConfigs(state, initial) }); err != nil {
+		t.Fatal(err)
+	}
+	move := func(page int, side string, want int) map[string]WidgetConfig {
+		t.Helper()
+		body := fmt.Sprintf(`{"type":"section","name":"Edited","page":%d,"side":%q,"width":3,"height":1,"collapsed":true}`, page, side)
+		response := httptest.NewRecorder()
+		widgetHandler(response, httptest.NewRequest(http.MethodPut, "/api/widgets/section", strings.NewReader(body)))
+		if response.Code != want {
+			t.Fatalf("edit section: %d %s", response.Code, response.Body.String())
+		}
+		saved, err := widgetConfigs(appStore.Snapshot())
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := make(map[string]WidgetConfig)
+		for _, widget := range saved {
+			result[widget.ID] = widget
+		}
+		return result
+	}
+	saved := move(2, "", http.StatusOK)
+	for _, id := range []string{"section", "widget", "shortcut"} {
+		if saved[id].Page != 2 || saved[id].Side != "" {
+			t.Fatalf("%s did not move to the destination: %+v", id, saved[id])
+		}
+	}
+	if saved["widget"].SectionID != "section" || saved["shortcut"].SectionID != "section" ||
+		saved["widget"].SortOrder >= saved["shortcut"].SortOrder || saved["section"].SortOrder <= saved["destination"].SortOrder {
+		t.Fatalf("section membership or order changed: %+v", saved)
+	}
+	if saved["section"].CustomIcon != "section.svg" || !saved["section"].Collapsed || saved["section"].Width != 3 ||
+		saved["home"].Page != 0 || saved["destination"].Page != 2 {
+		t.Fatalf("section properties or unrelated items changed: %+v", saved)
+	}
+	saved = move(5, "", http.StatusBadRequest)
+	if saved["section"].Page != 2 || saved["widget"].Page != 2 || saved["shortcut"].Page != 2 {
+		t.Fatalf("invalid edit partially moved the section: %+v", saved)
+	}
+	saved = move(0, "left", http.StatusOK)
+	for _, id := range []string{"section", "widget", "shortcut"} {
+		if saved[id].Page != 0 || saved[id].Side != "left" {
+			t.Fatalf("%s did not move back to Home: %+v", id, saved[id])
+		}
+	}
+	if saved["widget"].SectionID != "section" || saved["shortcut"].SectionID != "section" ||
+		saved["widget"].SortOrder >= saved["shortcut"].SortOrder {
+		t.Fatalf("section membership or child order changed on return: %+v", saved)
+	}
+}
+
 func TestWidgetSectionCustomIconLifecycle(t *testing.T) {
 	oldStore, oldDir := appStore, widgetIconDir
 	store, err := openStore(t.TempDir())

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dgraph-io/badger/v4"
 	"golang.org/x/crypto/bcrypt"
@@ -100,6 +101,41 @@ func loginTestCredentials(t *testing.T, username, password string) {
 	loginHandler(response, request)
 	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/" {
 		t.Fatalf("login returned %d: %s", response.Code, response.Body.String())
+	}
+}
+
+func TestAuthenticationSessionLastsThirtyDays(t *testing.T) {
+	sessions := newAuthSessions()
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "https://example.com/login", nil)
+	before := time.Now()
+	if err := sessions.create(response, request); err != nil {
+		t.Fatal(err)
+	}
+	after := time.Now()
+	cookies := response.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("expected one session cookie, got %d", len(cookies))
+	}
+	cookie := cookies[0]
+	if cookie.MaxAge != 30*24*60*60 || cookie.Expires.Before(before.Add(30*24*time.Hour).Add(-time.Second)) ||
+		cookie.Expires.After(after.Add(30*24*time.Hour)) {
+		t.Fatalf("session cookie does not expire in 30 days: %#v", cookie)
+	}
+	if !cookie.Secure || !cookie.HttpOnly || cookie.SameSite != http.SameSiteStrictMode || cookie.Path != "/" {
+		t.Fatalf("session cookie lost its protections: %#v", cookie)
+	}
+	request.AddCookie(cookie)
+	expires := sessions.sessions[cookie.Value]
+	if expires.Before(before.Add(30*24*time.Hour)) || expires.After(after.Add(30*24*time.Hour)) || !sessions.valid(request) {
+		t.Fatalf("server session does not remain valid for 30 days: %v", expires)
+	}
+	if newAuthSessions().valid(request) {
+		t.Fatal("session survived server restart")
+	}
+	sessions.sessions[cookie.Value] = time.Now().Add(-time.Second)
+	if sessions.valid(request) {
+		t.Fatal("expired server session was accepted")
 	}
 }
 

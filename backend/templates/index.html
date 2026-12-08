@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Simplemark</title>
   <link id="page-icon" rel="icon" href="/static/default-icon.svg?v=2">
-  <link rel="stylesheet" href="/static/app.css?v=37">
+  <link rel="stylesheet" href="/static/app.css?v=40">
 </head>
 <body>
   <header class="topbar">
@@ -32,7 +32,11 @@
         </svg>
       </button>
       <button id="mobile-actions-button" type="button" aria-label="Open actions menu" aria-controls="header-actions-menu" aria-expanded="false" title="Actions">
-        <span aria-hidden="true">&#8942;</span>
+        <svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+          <circle cx="12" cy="5" r="1.5"/>
+          <circle cx="12" cy="12" r="1.5"/>
+          <circle cx="12" cy="19" r="1.5"/>
+        </svg>
       </button>
       <div id="header-actions-menu" class="actions">
         <button id="add-menu-button" type="button">Add item</button>
@@ -86,6 +90,16 @@
       <label>Upload custom icon (optional)<input id="widget-section-icon" type="file" accept=".svg,image/png,image/jpeg,image/gif"></label>
       <p class="settings-help">Upload an SVG, PNG, JPEG, or GIF.</p>
       <label id="widget-section-remove-icon-label" class="widget-option-checkbox" hidden><input id="widget-section-remove-icon" type="checkbox"> Clear section icon</label>
+      <label>Page
+        <select id="widget-section-page">
+          <option value="0">Home</option>
+          <option value="1">0</option>
+          <option value="2">1</option>
+          <option value="3">2</option>
+          <option value="4">3</option>
+        </select>
+      </label>
+      <p class="settings-help">Moving a section also moves its contents. Sections moved to Home appear on the left.</p>
       <label>Width (columns)
         <select id="widget-section-width">
           <option value="1">1</option>
@@ -167,6 +181,7 @@
         </section>
         <section>
           <h3>Bookmarks</h3>
+          <label class="settings-checkbox"><input id="toggle-bookmark-folders" type="checkbox"> Include bookmark folders in the expand/collapse all button</label>
           <button type="button" id="open-import-export-settings">Import / Export bookmarks</button>
           <p class="settings-help">Permanently delete every bookmark and folder. This does not remove other settings or application data.</p>
           <button type="button" id="delete-all-bookmarks" class="danger-button">Delete all bookmarks</button>
@@ -231,6 +246,15 @@
           <label>Glass opacity <span id="glass-opacity-value"></span><input type="range" min="0" max="100" id="glass-opacity"></label>
         </section>
         <section>
+          <h3>Bookmarks</h3>
+          <label>Bookmark spacing
+            <select id="bookmark-spacing">
+              <option value="normal">Normal</option>
+              <option value="compact">Compact</option>
+            </select>
+          </label>
+        </section>
+        <section>
           <h3>Text</h3>
           <label>Bookmark text color<input type="color" id="bookmark-text-color"></label>
           <label>Folder text color<input type="color" id="folder-text-color"></label>
@@ -256,6 +280,11 @@
         </section>
       </div>
       <div id="widgets-settings-panel" class="settings-panel" role="tabpanel" hidden>
+        <section>
+          <h3>Widget refresh</h3>
+          <label>Refresh interval (seconds)<input id="widget-refresh-interval" type="number" min="1" max="3600" step="1" required></label>
+          <p class="settings-help">Widgets refresh while this tab is focused.</p>
+        </section>
         <section>
           <h3>Widget appearance</h3>
           <label>Widget text size <span id="widget-font-size-value">15px</span><input type="range" min="13" max="18" step="1" id="widget-font-size"></label>
@@ -305,6 +334,6 @@
     </svg>
   </button>
   <script src="/static/password-peek.js?v=1"></script>
-  <script src="/static/app.js?v=35"></script>
+  <script src="/static/app.js?v=39"></script>
 </body>
 </html>

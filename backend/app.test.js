@@ -23,6 +23,60 @@ class Element {
   get childElementCount() { return this.children.length; }
 }
 
+test("bookmark spacing loads, saves, and applies both appearance choices", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const applyStart = source.indexOf("function applySettings()");
+  const applyEnd = source.indexOf("\nfunction parseSearchSites(", applyStart);
+  const openStart = source.indexOf("async function openSettings()");
+  const openEnd = source.indexOf("\nfunction updateAuthenticationControls(", openStart);
+  const saveStart = source.indexOf("async function saveSettings(");
+  const saveEnd = source.indexOf('\n$("#settings-form").onsubmit', saveStart);
+  const elements = new Map();
+  const classes = new Set();
+  let saved = {auth_username: "admin", bookmark_spacing: "compact"};
+  const context = {
+    settings: {}, searchSites: [],
+    $: selector => {
+      if (!elements.has(selector)) elements.set(selector, new Element());
+      return elements.get(selector);
+    },
+    document: {
+      documentElement: new Element(),
+      body: {classList: {toggle: (name, enabled) => enabled ? classes.add(name) : classes.delete(name)}},
+      querySelectorAll: () => [],
+    },
+    BUILTIN_ICON_URL: "/static/default-icon.svg",
+    api: async (_path, options) => {
+      if (options) saved = {...saved, ...JSON.parse(options.body)};
+      return {...saved};
+    },
+    parseSearchSites: () => [], hexToRgba: () => "",
+    updateAuthenticationControls() {}, renderBackgrounds: async () => {}, renderSearchSites() {},
+    renderWidgetTypeOptions() {}, selectSettingsTab() {}, updateBackgroundSettings() {}, render() {},
+    alert: message => { throw new Error(message); },
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(applyStart, applyEnd) + source.slice(openStart, openEnd) + source.slice(saveStart, saveEnd), context);
+  await context.openSettings();
+  assert.equal(context.$("#bookmark-spacing").value, "compact");
+  assert.equal(context.$("#widget-refresh-interval").value, "10");
+  context.applySettings();
+  assert.equal(classes.has("compact-bookmarks"), true);
+  context.$("#bookmark-spacing").value = "normal";
+  context.$("#widget-refresh-interval").value = "20";
+  await context.saveSettings(false);
+  assert.equal(saved.bookmark_spacing, "normal");
+  assert.equal(saved.widget_refresh_interval, "20");
+  assert.equal(classes.has("compact-bookmarks"), false);
+  context.$("#bookmark-spacing").value = "compact";
+  await context.saveSettings(false);
+  assert.equal(saved.bookmark_spacing, "compact");
+  assert.equal(classes.has("compact-bookmarks"), true);
+  delete saved.bookmark_spacing;
+  await context.openSettings();
+  assert.equal(context.$("#bookmark-spacing").value, "normal");
+});
+
 function widgetLoadingContext() {
   const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
   const navigationStart = source.indexOf("function setActiveWidgetPage(");
@@ -31,21 +85,174 @@ function widgetLoadingContext() {
   const cacheEnd = source.indexOf("\nconst STREAM_STATE_ICONS", cacheStart);
   assert.ok(navigationStart >= 0 && navigationEnd > navigationStart && cacheStart >= 0 && cacheEnd > cacheStart);
   const requests = [];
+  const timers = new Map();
+  const events = {};
+  let nextTimer = 0;
+  let now = 100000;
   const context = {
     widgets: [{id: "home", type: "sonarr", page: 0}, {id: "page", type: "radarr", page: 1}],
-    activeWidgetPage: 0,
-    document: {createElement: () => new Element()},
-    window: {setTimeout() {}},
+    activeWidgetPage: 0, settings: {},
+    document: {
+      createElement: () => new Element(), visibilityState: "visible", hasFocus: () => true,
+      addEventListener: (name, callback) => { events[name] = callback; },
+    },
+    window: {
+      setTimeout: (callback, delay) => { const id = ++nextTimer; timers.set(id, {callback, delay}); return id; },
+      clearTimeout: id => timers.delete(id),
+      addEventListener: (name, callback) => { events[name] = callback; },
+    },
+    Date: class extends Date { static now() { return now; } },
     api: path => new Promise((resolve, reject) => requests.push({path, resolve, reject})),
     renderWidgetValues: (target, data) => {
       target.replaceChildren();
       target.textContent = data.value;
+      target.renderCount = (target.renderCount || 0) + 1;
     },
   };
   vm.createContext(context);
   vm.runInContext(source.slice(navigationStart, navigationEnd) + source.slice(cacheStart, cacheEnd), context);
-  return {context, requests};
+  return {context, requests, timers, events, advance: ms => { now += ms; }};
 }
+
+test("widget refresh keeps its deadline across rerenders and displays data after the response", async () => {
+  const {context, requests, timers} = widgetLoadingContext();
+  const widget = context.widgets[0];
+  const first = Object.assign(new Element(), {isConnected: true});
+  const initial = context.loadWidgetData(widget, first);
+  context.scheduleWidgetRefresh(widget, first);
+  requests[0].resolve({value: "old"});
+  await initial;
+
+  first.isConnected = false;
+  const latest = Object.assign(new Element(), {isConnected: true});
+  await context.loadWidgetData(widget, latest);
+  context.scheduleWidgetRefresh(widget, latest);
+  assert.equal(timers.size, 1);
+  const [id, timer] = timers.entries().next().value;
+  assert.equal(timer.delay, 10000);
+  timers.delete(id);
+  const refresh = timer.callback();
+  assert.equal(requests.length, 2);
+  assert.equal(latest.textContent, "old");
+  requests[1].resolve({value: "new"});
+  await refresh;
+  assert.equal(latest.textContent, "new");
+  assert.equal(timers.size, 1);
+  const unchanged = context.loadWidgetData(widget, latest, true);
+  const marker = new Element();
+  latest.appendChild(marker);
+  const renderCount = latest.renderCount;
+  requests[2].resolve({value: "new"});
+  await unchanged;
+  assert.equal(latest.renderCount, renderCount);
+  assert.equal(latest.children[0], marker);
+});
+
+test("widget refresh pauses while unfocused and refreshes stale data on focus", async () => {
+  const {context, requests, timers, events, advance} = widgetLoadingContext();
+  const widget = context.widgets[0];
+  const target = Object.assign(new Element(), {isConnected: true});
+  const initial = context.loadWidgetData(widget, target);
+  context.scheduleWidgetRefresh(widget, target);
+  requests[0].resolve({value: "old"});
+  await initial;
+  context.document.hasFocus = () => false;
+  advance(10000);
+  const [id, timer] = timers.entries().next().value;
+  timers.delete(id);
+  await timer.callback();
+  assert.equal(requests.length, 1);
+  assert.equal(target.textContent, "old");
+
+  context.document.hasFocus = () => true;
+  events.focus();
+  events.visibilitychange();
+  assert.equal(requests.length, 2);
+  assert.equal(target.textContent, "old");
+  requests[1].resolve({value: "new"});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(target.textContent, "new");
+
+  const pending = context.loadWidgetData(widget, target, true);
+  context.document.visibilityState = "hidden";
+  requests[2].resolve({value: "hidden update"});
+  await pending;
+  assert.equal(target.textContent, "new");
+  context.document.visibilityState = "visible";
+  events.focus();
+  requests[3].resolve({value: "visible update"});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(target.textContent, "visible update");
+});
+
+test("global refresh interval applies to Custom API widgets and replaces existing timers", () => {
+  const {context, timers} = widgetLoadingContext();
+  const target = Object.assign(new Element(), {isConnected: true});
+  const widget = {id: "custom", type: "customapi", options: {refresh_interval: "12000"}};
+  context.scheduleWidgetRefresh(widget, target);
+  assert.equal(timers.values().next().value.delay, 10000);
+  context.settings.widget_refresh_interval = "2";
+  context.scheduleWidgetRefresh(widget, target);
+  assert.equal(timers.size, 1);
+  assert.equal(timers.values().next().value.delay, 2000);
+});
+
+test("changing the interval during a refresh does not restore the old timer", async () => {
+  const {context, requests, timers} = widgetLoadingContext();
+  const widget = context.widgets[0];
+  const target = Object.assign(new Element(), {isConnected: true});
+  const initial = context.loadWidgetData(widget, target);
+  context.scheduleWidgetRefresh(widget, target);
+  requests[0].resolve({value: "old"});
+  await initial;
+  const [id, timer] = timers.entries().next().value;
+  timers.delete(id);
+  const pending = timer.callback();
+  context.settings.widget_refresh_interval = "2";
+  context.scheduleWidgetRefresh(widget, target);
+  requests[1].resolve({value: "new"});
+  await pending;
+  assert.equal(timers.size, 1);
+  assert.equal(timers.values().next().value.delay, 2000);
+  assert.equal(target.textContent, "new");
+});
+
+test("qBittorrent refreshes repeatedly without replacing displayed data before responses", async () => {
+  const {context, requests, timers} = widgetLoadingContext();
+  const widget = {id: "torrent", type: "qbittorrent"};
+  const target = Object.assign(new Element(), {isConnected: true});
+  const initial = context.loadWidgetData(widget, target);
+  context.scheduleWidgetRefresh(widget, target);
+  requests[0].resolve({value: "1 KiB/s"});
+  await initial;
+  for (const [index, value] of ["2 KiB/s", "3 KiB/s"].entries()) {
+    const [id, timer] = timers.entries().next().value;
+    assert.equal(timer.delay, 10000);
+    timers.delete(id);
+    const pending = timer.callback();
+    assert.equal(requests[index + 1].path, "/api/widgets/torrent/data");
+    assert.equal(target.textContent, index === 0 ? "1 KiB/s" : "2 KiB/s");
+    requests[index + 1].resolve({value});
+    await pending;
+    assert.equal(target.textContent, value);
+  }
+});
+
+test("widgets first rendered in an unfocused tab load when it gains focus", async () => {
+  const {context, requests, events} = widgetLoadingContext();
+  const widget = context.widgets[0];
+  const target = Object.assign(new Element(), {isConnected: true, textContent: "Loading…"});
+  context.document.hasFocus = () => false;
+  await context.loadWidgetData(widget, target);
+  context.scheduleWidgetRefresh(widget, target);
+  assert.equal(requests.length, 0);
+  context.document.hasFocus = () => true;
+  events.focus();
+  assert.equal(requests.length, 1);
+  requests[0].resolve({value: "loaded"});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(target.textContent, "loaded");
+});
 
 test("page navigation refreshes cached widgets while keeping their previous data", async () => {
   const {context, requests} = widgetLoadingContext();
@@ -188,7 +395,7 @@ test("section toggle persists the current page and switches its next action", as
       {id: "elsewhere", type: "section", page: 1},
       {id: "widget", type: "shortcut", page: 0},
     ],
-    activeWidgetPage: 0, collapseAllSectionsNextByPage: new Map(), updatingAllSections: false,
+    settings: {}, activeWidgetPage: 0, collapseAllSectionsNextByPage: new Map(), updatingAllSections: false,
     updateWidget: async (section, shouldRender) => {
       changes.push([section.id, section.collapsed, shouldRender]);
       context.widgets = context.widgets.map(widget => widget.id === section.id ? section : widget);
@@ -235,7 +442,7 @@ test("section toggle reports partial failures and keeps the failed action availa
   const context = {
     $: selector => elements[selector],
     widgets: [{id: "one", type: "section", page: 0}, {id: "two", type: "section", page: 0}],
-    activeWidgetPage: 0, collapseAllSectionsNextByPage: new Map(), updatingAllSections: false,
+    settings: {}, activeWidgetPage: 0, collapseAllSectionsNextByPage: new Map(), updatingAllSections: false,
     updateWidget: async section => {
       if (section.id === "two") throw new Error("Update failed");
       context.widgets = context.widgets.map(widget => widget.id === section.id ? section : widget);
@@ -264,7 +471,7 @@ test("page changes during a section update retain each page's action", async () 
   const context = {
     $: selector => elements[selector],
     widgets: [{id: "one", type: "section", page: 0}, {id: "two", type: "section", page: 1}],
-    activeWidgetPage: 0, collapseAllSectionsNextByPage: new Map(), updatingAllSections: false,
+    settings: {}, activeWidgetPage: 0, collapseAllSectionsNextByPage: new Map(), updatingAllSections: false,
     updateWidget: section => new Promise(resolve => {
       finishUpdate = () => {
         context.widgets = context.widgets.map(widget => widget.id === section.id ? section : widget);
@@ -326,6 +533,128 @@ test("individual section toggles update the page action when all sections agree"
   assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Collapse all sections");
   await context.renderWidgetSection(context.widgets[1], context.widgets).children[0].children[0].onclick();
   assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Expand all sections");
+});
+
+test("the optional Home toggle expands all bookmark folders while manual navigation remains exclusive", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const start = source.indexOf("function renderSectionToggle(");
+  const end = source.indexOf("\nfunction renderWidgetColumn(", start);
+  const folderStart = source.indexOf("function toggleFolder(");
+  const folderEnd = source.indexOf("\nfunction nameOrDescendantMatches(", folderStart);
+  const elements = Object.fromEntries(["#sections-toggle-button", "#sections-menu-button", "#search"].map(id => [id, new Element()]));
+  elements["#search"].value = "";
+  const context = {
+    $: selector => elements[selector],
+    settings: {toggle_bookmark_folders: "false"},
+    widgets: [],
+    nodes: [
+      {id: 1, parentId: null, kind: "folder"},
+      {id: 2, parentId: 1, kind: "folder"},
+      {id: 3, parentId: 1, kind: "folder"},
+      {id: 4, parentId: 2, kind: "folder"},
+      {id: 5, parentId: 2, kind: "folder"},
+      {id: 6, parentId: 3, kind: "bookmark"},
+    ],
+    expandedFolders: new Set([1]),
+    activeWidgetPage: 0, collapseAllSectionsNextByPage: new Map(), updatingAllSections: false,
+    childrenOf: parent => context.nodes.filter(node => node.parentId === parent),
+    render: () => context.renderSectionToggle(),
+    updateWidget: async () => { throw new Error("Unexpected section update"); },
+    alert: message => { throw new Error(message); },
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end) + source.slice(folderStart, folderEnd), context);
+  context.renderSectionToggle();
+  assert.equal(elements["#sections-toggle-button"].disabled, true);
+  context.settings.toggle_bookmark_folders = "true";
+  context.renderSectionToggle();
+  assert.equal(elements["#sections-toggle-button"].disabled, false);
+  assert.equal(elements["#sections-menu-button"].textContent, "Collapse all sections and bookmark folders");
+  await context.toggleAllWidgetSections();
+  assert.equal(context.expandedFolders.size, 0);
+  assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Expand all sections and bookmark folders");
+  await context.toggleAllWidgetSections();
+  assert.deepEqual([...context.expandedFolders].sort(), [1, 2, 3, 4, 5]);
+  context.toggleFolder(context.nodes[2]);
+  assert.deepEqual([...context.expandedFolders], [1]);
+  context.toggleFolder(context.nodes[1]);
+  context.toggleFolder(context.nodes[3]);
+  context.toggleFolder(context.nodes[4]);
+  assert.deepEqual([...context.expandedFolders], [1, 2, 5]);
+  context.toggleFolder(context.nodes[2]);
+  assert.deepEqual([...context.expandedFolders], [1, 3]);
+  context.activeWidgetPage = 1;
+  context.renderSectionToggle();
+  assert.equal(elements["#sections-toggle-button"].disabled, true);
+  assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Collapse all sections");
+});
+
+test("expanded bookmark siblings and their descendants are rendered together", () => {
+  const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const start = source.indexOf("function renderNode(");
+  const end = source.indexOf("\nfunction toggleFolder(", start);
+  const nodes = [
+    {id: 1, parentId: null, kind: "folder", name: "Root"},
+    {id: 2, parentId: 1, kind: "folder", name: "First"},
+    {id: 3, parentId: 1, kind: "folder", name: "Second"},
+    {id: 4, parentId: 2, kind: "folder", name: "Nested"},
+    {id: 5, parentId: 4, kind: "bookmark", name: "Link", url: "https://example.test"},
+    {id: 6, parentId: 3, kind: "bookmark", name: "Other", url: "https://example.test"},
+  ];
+  const context = {
+    settings: {}, BUILTIN_ICON_URL: "/static/default-icon.svg", expandedFolders: new Set([1, 2, 3, 4]),
+    childrenOf: parent => nodes.filter(node => node.parentId === parent),
+    nameOrDescendantMatches: () => true,
+    document: {createElement: () => new Element()},
+    openContext() {}, dragStart() {}, dragOver() {}, dropNode() {},
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end), context);
+  const root = context.renderNode(nodes[0], 0, "");
+  const [first, second] = root.children[1].children;
+  assert.equal(first.children[1].children[0].children[1].children.length, 1);
+  assert.equal(second.children[1].children.length, 1);
+  context.expandedFolders.delete(3);
+  const collapsed = context.renderNode(nodes[0], 0, "").children[1].children[1];
+  assert.equal(collapsed.className, "tree-item collapsed");
+  assert.equal(collapsed.children.length, 1);
+});
+
+test("section toggle includes folders only when enabled and retains them on section update failure", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const start = source.indexOf("function renderSectionToggle(");
+  const end = source.indexOf("\nfunction renderWidgetColumn(", start);
+  const elements = Object.fromEntries(["#sections-toggle-button", "#sections-menu-button"].map(id => [id, new Element()]));
+  const messages = [];
+  let fail = false;
+  const context = {
+    $: selector => elements[selector], settings: {toggle_bookmark_folders: "false"},
+    nodes: [{id: 1, kind: "folder"}], expandedFolders: new Set([1]),
+    widgets: [{id: "section", type: "section", page: 0}],
+    activeWidgetPage: 0, collapseAllSectionsNextByPage: new Map(), updatingAllSections: false,
+    updateWidget: async section => {
+      if (fail) throw new Error("Update failed");
+      context.widgets = [section];
+    },
+    render: () => context.renderSectionToggle(),
+    alert: message => messages.push(message),
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end), context);
+  await context.toggleAllWidgetSections();
+  assert.equal(context.expandedFolders.has(1), true);
+  context.settings.toggle_bookmark_folders = "true";
+  fail = true;
+  await context.toggleAllWidgetSections();
+  assert.deepEqual(messages, ["Update failed"]);
+  assert.equal(context.expandedFolders.has(1), true);
+  fail = false;
+  await context.toggleAllWidgetSections();
+  assert.equal(context.expandedFolders.has(1), true);
+  assert.equal(context.widgets[0].collapsed, false);
+  await context.toggleAllWidgetSections();
+  assert.equal(context.expandedFolders.size, 0);
+  assert.equal(context.widgets[0].collapsed, true);
 });
 
 test("consecutive sections form separate grid groups while drop order stays flat", () => {
@@ -401,7 +730,7 @@ test("section editor uploads, clears and retries a failed new icon without creat
   assert.ok(start >= 0 && end > start);
   const elements = Object.fromEntries([
     "#widget-section-title", "#widget-section-name", "#widget-section-icon", "#widget-section-remove-icon",
-    "#widget-section-remove-icon-label", "#widget-section-width", "#widget-section-collapsed",
+    "#widget-section-remove-icon-label", "#widget-section-page", "#widget-section-width", "#widget-section-collapsed",
     "#widget-section-dialog", "#add-section-choice", "#widget-section-form",
   ].map(selector => [selector, new Element()]));
   elements["#widget-section-icon"].files = [];
@@ -429,6 +758,7 @@ test("section editor uploads, clears and retries a failed new icon without creat
   vm.createContext(context);
   vm.runInContext(source.slice(start, end), context);
   context.openWidgetSectionDialog();
+  assert.equal(elements["#widget-section-page"].value, "0");
   elements["#widget-section-name"].value = "Services";
   elements["#widget-section-icon"].files = ["image"];
   await elements["#widget-section-form"].onsubmit({preventDefault() {}});
@@ -450,6 +780,19 @@ test("section editor uploads, clears and retries a failed new icon without creat
   await elements["#widget-section-form"].onsubmit({preventDefault() {}});
   assert.equal(calls.at(-1).method, "PUT");
   assert.equal(calls.at(-1).body.icon, "");
+  context.widgets = [{id: "created", type: "section", name: "Services", page: 0, side: "right", width: 4}];
+  context.openWidgetSectionDialog(context.widgets[0]);
+  assert.equal(elements["#widget-section-page"].value, "0");
+  elements["#widget-section-page"].value = "3";
+  await elements["#widget-section-form"].onsubmit({preventDefault() {}});
+  assert.equal(calls.at(-1).body.page, 3);
+  assert.equal(calls.at(-1).body.side, "");
+  context.openWidgetSectionDialog(context.widgets[0]);
+  assert.equal(elements["#widget-section-page"].value, "3");
+  elements["#widget-section-page"].value = "0";
+  await elements["#widget-section-form"].onsubmit({preventDefault() {}});
+  assert.equal(calls.at(-1).body.page, 0);
+  assert.equal(calls.at(-1).body.side, "left");
 });
 
 function renderers() {

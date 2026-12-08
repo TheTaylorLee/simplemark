@@ -1684,6 +1684,29 @@ func TestQBittorrentWidgetLogsInAndReadsTorrentStats(t *testing.T) {
 	}
 }
 
+func TestQBittorrentWidgetRetrievesFreshUploadRates(t *testing.T) {
+	requests := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v2/torrents/info" {
+			http.NotFound(w, r)
+			return
+		}
+		requests++
+		fmt.Fprintf(w, `[{"state":"uploading","progress":1,"dlspeed":0,"upspeed":%d}]`, requests*1024)
+	}))
+	defer server.Close()
+	widget := WidgetConfig{
+		Name: "qBittorrent", Type: "qbittorrent", Options: map[string]string{"endpoint": server.URL},
+		Fields: []WidgetField{{Label: "Upload rate", Path: "upload"}},
+	}
+	for _, want := range []string{"1.0 KiB/s", "2.0 KiB/s"} {
+		data, err := fetchQBittorrentWidgetData(context.Background(), widget)
+		if err != nil || len(data.Fields) != 1 || data.Fields[0].Value != want {
+			t.Fatalf("fresh upload rate: got %+v, %v; want %s", data, err, want)
+		}
+	}
+}
+
 func TestQBittorrentWidgetUsesAPIKeyAndShowsLeechProgress(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path != "/api/v2/torrents/info" {
@@ -2216,7 +2239,7 @@ func TestSettingsEndpointsDoNotReturnWidgetConfigurations(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, method := range []string{http.MethodGet, http.MethodPut} {
-		body := strings.NewReader(`{"widget_pages":"4","widget_icon_style":"light","widget_font_size":"16","home_url":"https://changed.example","show_home_button":"true","wallpaper_brightness":"125"}`)
+		body := strings.NewReader(`{"widget_pages":"4","widget_icon_style":"light","widget_font_size":"16","widget_refresh_interval":"20","toggle_bookmark_folders":"true","bookmark_spacing":"compact","home_url":"https://changed.example","show_home_button":"true","wallpaper_brightness":"125"}`)
 		response := httptest.NewRecorder()
 		settingsHandler(response, httptest.NewRequest(method, "/api/settings", body))
 		if response.Code != http.StatusOK {
@@ -2233,6 +2256,18 @@ func TestSettingsEndpointsDoNotReturnWidgetConfigurations(t *testing.T) {
 		}
 		if method == http.MethodPut && !strings.Contains(response.Body.String(), `"widget_font_size":"16"`) {
 			t.Fatalf("settings response did not return selected widget font size: %s", response.Body.String())
+		}
+		if method == http.MethodGet && !strings.Contains(response.Body.String(), `"toggle_bookmark_folders":"false"`) ||
+			method == http.MethodPut && !strings.Contains(response.Body.String(), `"toggle_bookmark_folders":"true"`) {
+			t.Fatalf("settings response did not return bookmark folder toggle: %s", response.Body.String())
+		}
+		if method == http.MethodGet && !strings.Contains(response.Body.String(), `"bookmark_spacing":"normal"`) ||
+			method == http.MethodPut && !strings.Contains(response.Body.String(), `"bookmark_spacing":"compact"`) {
+			t.Fatalf("settings response did not return bookmark spacing: %s", response.Body.String())
+		}
+		if method == http.MethodGet && !strings.Contains(response.Body.String(), `"widget_refresh_interval":"10"`) ||
+			method == http.MethodPut && !strings.Contains(response.Body.String(), `"widget_refresh_interval":"20"`) {
+			t.Fatalf("settings response did not return widget refresh interval: %s", response.Body.String())
 		}
 		if method == http.MethodPut && !strings.Contains(response.Body.String(), `"widget_pages":"4"`) {
 			t.Fatalf("settings response did not return four additional pages: %s", response.Body.String())
@@ -2258,6 +2293,40 @@ func TestSettingsEndpointsDoNotReturnWidgetConfigurations(t *testing.T) {
 	settingsHandler(response, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"widget_font_size":"19"}`)))
 	if response.Code != http.StatusBadRequest {
 		t.Fatalf("out-of-range widget font size returned %d, want %d", response.Code, http.StatusBadRequest)
+	}
+	response = httptest.NewRecorder()
+	settingsHandler(response, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"toggle_bookmark_folders":"yes"}`)))
+	if response.Code != http.StatusBadRequest || appStore.Snapshot().Settings["toggle_bookmark_folders"] != "true" {
+		t.Fatalf("invalid bookmark folder toggle was not rejected: %d %s", response.Code, response.Body.String())
+	}
+	response = httptest.NewRecorder()
+	settingsHandler(response, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"toggle_bookmark_folders":"false"}`)))
+	if response.Code != http.StatusOK || appStore.Snapshot().Settings["toggle_bookmark_folders"] != "false" {
+		t.Fatalf("bookmark folder toggle was not disabled: %d %s", response.Code, response.Body.String())
+	}
+	response = httptest.NewRecorder()
+	settingsHandler(response, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"bookmark_spacing":"wide"}`)))
+	if response.Code != http.StatusBadRequest || appStore.Snapshot().Settings["bookmark_spacing"] != "compact" {
+		t.Fatalf("invalid bookmark spacing was not rejected: %d %s", response.Code, response.Body.String())
+	}
+	response = httptest.NewRecorder()
+	settingsHandler(response, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"bookmark_spacing":"normal"}`)))
+	if response.Code != http.StatusOK || appStore.Snapshot().Settings["bookmark_spacing"] != "normal" {
+		t.Fatalf("normal bookmark spacing was not saved: %d %s", response.Code, response.Body.String())
+	}
+	for _, interval := range []string{"0", "3601", "2.5", "invalid"} {
+		response = httptest.NewRecorder()
+		settingsHandler(response, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"widget_refresh_interval":"`+interval+`"}`)))
+		if response.Code != http.StatusBadRequest || appStore.Snapshot().Settings["widget_refresh_interval"] != "20" {
+			t.Fatalf("invalid widget refresh interval %q was not rejected: %d %s", interval, response.Code, response.Body.String())
+		}
+	}
+	for _, interval := range []string{"1", "3600"} {
+		response = httptest.NewRecorder()
+		settingsHandler(response, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"widget_refresh_interval":"`+interval+`"}`)))
+		if response.Code != http.StatusOK || appStore.Snapshot().Settings["widget_refresh_interval"] != interval {
+			t.Fatalf("valid widget refresh interval %q was not saved: %d %s", interval, response.Code, response.Body.String())
+		}
 	}
 }
 
