@@ -46,9 +46,22 @@ Keep the frontend dependency-free and the runtime lightweight.
 
 - Bookmarks and folders remain hierarchical in storage and export. A single
   top-level folder is shown and starts expanded. Normal folder navigation opens
-  one sibling at a time; the General setting can include all bookmark folders
+  one sibling at a time; the Bookmarks setting can include all bookmark folders
   in the Home page's expand/collapse-all action, and defaults off.
-- Appearance offers normal (default) and compact spacing for bookmark and
+- The Home bookmark panel keeps its centered width and defaults to full height.
+  Its height is adjustable from Settings → Bookmarks or a resize option in the
+  bookmark-area context menu (not on folder or shortcut menus). Reducing the
+  height reveals a distinct bottom widget placement; preserve the existing
+  left/right Home placements and numbered-page layouts.
+- Appearance contains primary/secondary text colors. Primary text color applies
+  to folders, buttons, widget names, and widget section headers; secondary
+  applies to bookmarks, shortcuts, search text, and widget field names and
+  values. The Bookmarks settings tab contains bookmark spacing, folder
+  expand/collapse behavior, area height, import/export, and delete-all actions.
+- Selecting a background, default icon, or webpage tab icon uploads it
+  immediately. Custom widget and section icons upload when their settings are
+  saved.
+- Bookmark spacing offers normal (default) and compact spacing for bookmark and
   folder rows; keep folder icons separated in compact mode.
 - The folder editor offers a visual icon grid; preserve saved icon URLs,
   including icons outside the built-in choices, when editing or moving folders.
@@ -69,11 +82,13 @@ Keep the frontend dependency-free and the runtime lightweight.
   order), and reports the number of skipped unsupported bookmark URLs. Sync
   must stay on the configured exact origin, use isolated script execution, and
   reject request redirects.
-- The confirmed **Delete all bookmarks** action in **Settings → General**
+- The confirmed **Delete all bookmarks** action in **Settings → Bookmarks**
   removes bookmark and folder records plus cached favicons, but leaves settings
   and other application data intact.
 - The default bookmark icon and browser-tab icon can be reset to the project
-  SVG. Respect the separate General, Appearance, and Search settings tabs.
+  SVG. Respect the separate General, Appearance, Bookmarks, Search, and Widgets
+  settings tabs. General controls numbered widget pages; bookmark-related
+  actions and settings belong in Bookmarks.
 - Widgets are stored in the `widget_configs` setting and managed through
   `/api/widgets`; keep widget API credentials out of normal settings/widget
   responses. Encrypt credential-capable fields at rest using the login-derived
@@ -129,7 +144,8 @@ Keep the frontend dependency-free and the runtime lightweight.
   controls, and Portainer's Docker/Kubernetes modes. AdGuard's average DNS
   latency is a service-specific statistic; do not add generic health checks.
 - On the main page, keep bookmarks centered with transparent widget areas to
-  either side; on numbered pages, widgets use the full content width. Apply
+  either side and the optional bottom widget placement below them; on numbered
+  pages, widgets use the full content width. Apply
   appearance styling to each widget card, not to the widget-area containers,
   and stack widgets below bookmarks on mobile. At widths up to 820px, bookmarks,
   widgets, shortcuts, and widget sections use the full available width.
@@ -138,7 +154,7 @@ Keep the frontend dependency-free and the runtime lightweight.
   widget-grid space. Tracearr summaries must omit bandwidth metrics; stream
   rows show the viewer, server, and played percentage as a shaded background.
   An empty Tracearr streams view displays no empty-state message.
-- Keep bookmark import/export in **Settings → General**, not in the page header.
+- Keep bookmark import/export in **Settings → Bookmarks**, not in the page header.
 - The BadgerDB viewer/editor is a dedicated `/db` page linked from the bottom
   of **Settings → General**. Keep raw entry edits synchronized with the
   in-memory store and reject mutations that make application records unreadable;
