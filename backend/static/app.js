@@ -13,7 +13,7 @@ let activeWidgetPage = 0;
 let pendingWidgetPage = 0;
 let pendingWidgetSide = "left";
 let initialFolderExpansionSet = false;
-const expandedByParent = new Map();
+const expandedFolders = new Set();
 const BUILTIN_ICON_URL = "/static/default-icon.svg?v=2";
 let draggedWidgetId = null;
 let editingSectionId = null;
@@ -65,6 +65,7 @@ function applySettings() {
   root.style.setProperty("--wallpaper-brightness", String(Number(settings.wallpaper_brightness ?? 100) / 100));
   const useImage = settings.background_mode === "image" && Boolean(settings.background);
   document.body.classList.toggle("custom-background", useImage);
+  document.body.classList.toggle("compact-bookmarks", settings.bookmark_spacing === "compact");
   if (useImage) document.body.style.setProperty("--page-image", `url("/backgrounds/${encodeURIComponent(settings.background)}")`);
   $("#page-icon").href = settings.web_icon || BUILTIN_ICON_URL;
   $("#logout-button").hidden = settings.auth_enabled !== "true";
@@ -86,7 +87,7 @@ function setInitialFolderExpansion() {
   if (initialFolderExpansionSet) return;
   const roots = childrenOf(null);
   if (roots.length === 1 && roots[0].kind === "folder") {
-    expandedByParent.set(0, roots[0].id);
+    expandedFolders.add(roots[0].id);
   }
   initialFolderExpansionSet = true;
 }
@@ -227,20 +228,29 @@ function renderSectionToggle() {
     rememberUniformSectionState(activeWidgetPage);
   }
   const collapseAllSectionsNext = collapseAllSectionsNextByPage.get(activeWidgetPage) ?? true;
-  const label = `${collapseAllSectionsNext ? "Collapse" : "Expand"} all sections`;
-  const disabled = updatingAllSections || !widgets.some(widget => widget.type === "section" && widget.page === activeWidgetPage);
+  const includeFolders = bookmarkFoldersIncluded(activeWidgetPage);
+  const label = `${collapseAllSectionsNext ? "Collapse" : "Expand"} all ${includeFolders ? "sections and bookmark folders" : "sections"}`;
+  const disabled = updatingAllSections || (!widgets.some(widget => widget.type === "section" && widget.page === activeWidgetPage) &&
+    !(includeFolders && nodes.some(node => node.kind === "folder")));
   const button = $("#sections-toggle-button");
   button.setAttribute("aria-label", label);
+  button.title = includeFolders ? "Expand/collapse all sections and bookmark folders" : "expand/collapse all sections";
   button.disabled = disabled;
   $("#sections-menu-button").textContent = label;
   $("#sections-menu-button").disabled = disabled;
 }
 
+function bookmarkFoldersIncluded(page) {
+  return page === 0 && settings.toggle_bookmark_folders === "true";
+}
+
 function rememberUniformSectionState(page) {
   const sections = widgets.filter(widget => widget.type === "section" && widget.page === page);
-  if (sections.length && sections.every(section => Boolean(section.collapsed))) {
+  const folders = bookmarkFoldersIncluded(page) ? nodes.filter(node => node.kind === "folder") : [];
+  if (!sections.length && !folders.length) return;
+  if (sections.every(section => Boolean(section.collapsed)) && folders.every(folder => !expandedFolders.has(folder.id))) {
     collapseAllSectionsNextByPage.set(page, false);
-  } else if (sections.length && sections.every(section => !section.collapsed)) {
+  } else if (sections.every(section => !section.collapsed) && folders.every(folder => expandedFolders.has(folder.id))) {
     collapseAllSectionsNextByPage.set(page, true);
   }
 }
@@ -250,7 +260,8 @@ async function toggleAllWidgetSections() {
   const page = activeWidgetPage;
   const collapse = collapseAllSectionsNextByPage.get(page) ?? true;
   const sections = widgets.filter(widget => widget.type === "section" && widget.page === page);
-  if (!sections.length) return;
+  const folders = bookmarkFoldersIncluded(page) ? nodes.filter(node => node.kind === "folder") : [];
+  if (!sections.length && !folders.length) return;
   updatingAllSections = true;
   renderSectionToggle();
   try {
@@ -258,6 +269,10 @@ async function toggleAllWidgetSections() {
       if (Boolean(section.collapsed) !== collapse) {
         await updateWidget({...section, collapsed: collapse}, false);
       }
+    }
+    for (const folder of folders) {
+      if (collapse) expandedFolders.delete(folder.id);
+      else expandedFolders.add(folder.id);
     }
     collapseAllSectionsNextByPage.set(page, !collapse);
   } catch (error) {
@@ -658,6 +673,8 @@ for (const panel of document.querySelectorAll(".widget-area")) {
 const widgetDataCache = new Map();
 const widgetCacheGeneration = new Map();
 const widgetDataTargets = new Map();
+const widgetRefreshTimers = new Map();
+const widgetFocusRefreshes = new Set();
 function widgetCacheKey(widget) {
   return JSON.stringify({
     id: widget.id,
@@ -673,6 +690,9 @@ function invalidateWidgetCache(widget) {
     widgetDataCache.delete(widgetCacheKey(widget));
     widgetDataTargets.delete(widget.id);
     widgetCacheGeneration.set(widget.id, (widgetCacheGeneration.get(widget.id) || 0) + 1);
+    const timer = widgetRefreshTimers.get(widget.id);
+    if (timer) window.clearTimeout(timer.timeout);
+    widgetRefreshTimers.delete(widget.id);
   }
   if (widget.type === "sonarr" || widget.type === "radarr") {
     for (const calendar of widgets.filter(item => item.type === "calendar")) {
@@ -681,19 +701,51 @@ function invalidateWidgetCache(widget) {
     }
   }
 }
-function widgetRefreshInterval(widget) {
-  if (widget.type !== "customapi") return 60000;
-  const interval = Number(widget.options?.refresh_interval || 10000);
-  return Number.isFinite(interval) ? Math.max(1000, Math.min(3600000, interval)) : 10000;
+function widgetRefreshInterval() {
+  const seconds = Number(settings.widget_refresh_interval ?? "10");
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > 3600) {
+    console.error("Invalid widget refresh interval; using 10 seconds.");
+    return 10000;
+  }
+  return seconds * 1000;
+}
+function widgetTabFocused() {
+  return document.visibilityState === "visible" && document.hasFocus();
 }
 function scheduleWidgetRefresh(widget, target) {
+  const existing = widgetRefreshTimers.get(widget.id);
+  const interval = widgetRefreshInterval();
+  if (existing && existing.interval === interval) {
+    existing.widget = widget;
+    existing.target = target;
+    return;
+  }
+  if (existing) window.clearTimeout(existing.timeout);
+  const timer = {widget, target, interval, timeout: null};
+  widgetRefreshTimers.set(widget.id, timer);
   const refresh = async () => {
-    if (!target.isConnected) return;
-    await loadWidgetData(widget, target, true);
-    window.setTimeout(refresh, widgetRefreshInterval(widget));
+    if (widgetRefreshTimers.get(widget.id) !== timer) return;
+    if (!timer.target.isConnected) {
+      widgetRefreshTimers.delete(widget.id);
+      return;
+    }
+    if (widgetTabFocused()) await loadWidgetData(timer.widget, timer.target, true);
+    if (widgetRefreshTimers.get(widget.id) === timer) {
+      timer.timeout = window.setTimeout(refresh, timer.interval);
+    }
   };
-  window.setTimeout(refresh, widgetRefreshInterval(widget));
+  timer.timeout = window.setTimeout(refresh, timer.interval);
 }
+function refreshFocusedWidgets() {
+  if (!widgetTabFocused()) return;
+  for (const {widget, target} of widgetRefreshTimers.values()) {
+    if (!target.isConnected || widgetFocusRefreshes.has(widget.id)) continue;
+    widgetFocusRefreshes.add(widget.id);
+    loadWidgetData(widget, target).finally(() => widgetFocusRefreshes.delete(widget.id));
+  }
+}
+window.addEventListener("focus", refreshFocusedWidgets);
+document.addEventListener("visibilitychange", refreshFocusedWidgets);
 async function loadWidgetData(widget, target, force = false) {
   const cacheKey = widgetCacheKey(widget);
   const previous = widgetDataTargets.get(widget.id);
@@ -701,21 +753,36 @@ async function loadWidgetData(widget, target, force = false) {
   const cached = widgetDataCache.get(cacheKey);
   if (cached) {
     if (previous?.target !== target || previous.cacheKey !== cacheKey) renderWidgetValues(target, cached.data);
-    if (!force && Date.now() - cached.time < widgetRefreshInterval(widget)) return;
+    if (!force && Date.now() - cached.time < widgetRefreshInterval()) return;
   }
+  if (!widgetTabFocused()) return;
   const generation = (widgetCacheGeneration.get(widget.id) || 0) + 1;
   widgetCacheGeneration.set(widget.id, generation);
   try {
     const data = await api(`/api/widgets/${encodeURIComponent(widget.id)}/data`);
     if (generation !== (widgetCacheGeneration.get(widget.id) || 0)) return;
+    if (!widgetTabFocused()) {
+      if (cached) cached.time = 0;
+      return;
+    }
     if (data.error) throw new Error(data.error);
     widgetDataCache.set(cacheKey, { time: Date.now(), data });
     const current = widgetDataTargets.get(widget.id);
-    if (current?.cacheKey === cacheKey && current.target.isConnected) renderWidgetValues(current.target, data);
+    if (current?.cacheKey === cacheKey && current.target.isConnected) {
+      if (cached && JSON.stringify(cached.data) === JSON.stringify(data)) {
+        current.target.querySelector(".widget-refresh-error")?.remove();
+      } else {
+        renderWidgetValues(current.target, data);
+      }
+    }
   } catch (error) {
     const current = widgetDataTargets.get(widget.id);
-    if (current?.cacheKey !== cacheKey || !current.target.isConnected ||
-        generation !== (widgetCacheGeneration.get(widget.id) || 0)) return;
+    if (generation !== (widgetCacheGeneration.get(widget.id) || 0)) return;
+    if (!widgetTabFocused()) {
+      if (cached) cached.time = 0;
+      return;
+    }
+    if (current?.cacheKey !== cacheKey || !current.target.isConnected) return;
     if (!cached) current.target.replaceChildren();
     else current.target.querySelector(".widget-refresh-error")?.remove();
     const message = document.createElement("p");
@@ -1235,7 +1302,7 @@ function renderNode(node, depth, query) {
   const descendants = childrenOf(node.id);
   const descendantMatches = descendants.some(child => nameOrDescendantMatches(child, query));
   if (query && !matches && !descendantMatches) return document.createDocumentFragment();
-  const isExpanded = Boolean(query) || expandedByParent.get(node.parentId ?? 0) === node.id;
+  const isExpanded = Boolean(query) || expandedFolders.has(node.id);
   const wrapper = document.createElement("div");
   wrapper.className = `tree-item${descendants.length && !isExpanded ? " collapsed" : ""}`;
   const row = document.createElement("div");
@@ -1334,20 +1401,23 @@ function renderNode(node, depth, query) {
 
 function toggleFolder(node) {
   if ($("#search").value.trim()) return;
-  const parentKey = node.parentId ?? 0;
-  const currentlyExpanded = expandedByParent.get(parentKey);
-  if (currentlyExpanded === node.id) {
-    expandedByParent.delete(parentKey);
+  const wasExpanded = expandedFolders.has(node.id);
+  for (const sibling of childrenOf(node.parentId)) {
+    if (sibling.kind === "folder" && sibling.id !== node.id && expandedFolders.has(sibling.id)) {
+      collapseFolderTree(sibling.id);
+    }
+  }
+  if (wasExpanded) {
     collapseFolderTree(node.id);
   } else {
-    if (currentlyExpanded) collapseFolderTree(currentlyExpanded);
-    expandedByParent.set(parentKey, node.id);
+    expandedFolders.add(node.id);
   }
+  if (bookmarkFoldersIncluded(0)) rememberUniformSectionState(0);
   render();
 }
 
 function collapseFolderTree(folderId) {
-  expandedByParent.delete(folderId);
+  expandedFolders.delete(folderId);
   for (const child of childrenOf(folderId)) {
     if (child.kind === "folder") collapseFolderTree(child.id);
   }
@@ -1751,9 +1821,12 @@ async function openSettings() {
   $("#glass-opacity").value = settings.glass_opacity || 55;
   $("#bookmark-text-color").value = settings.bookmark_text_color || "#ffffff";
   $("#folder-text-color").value = settings.folder_text_color || "#ffffff";
+  $("#bookmark-spacing").value = settings.bookmark_spacing || "normal";
   $("#widget-page-count").value = settings.widget_pages || "0";
+  $("#toggle-bookmark-folders").checked = settings.toggle_bookmark_folders === "true";
   $("#widget-icon-style").value = settings.widget_icon_style || "colored";
   $("#widget-font-size").value = settings.widget_font_size || "15";
+  $("#widget-refresh-interval").value = settings.widget_refresh_interval ?? "10";
   $("#background-opacity-value").textContent = `${$("#background-opacity").value}%`;
   $("#wallpaper-brightness-value").textContent = `${$("#wallpaper-brightness").value}%`;
   $("#glass-blur-value").textContent = `${$("#glass-blur").value}px`;
@@ -2367,6 +2440,7 @@ function openWidgetSectionDialog(section = null) {
   $("#widget-section-icon").value = "";
   $("#widget-section-remove-icon").checked = false;
   $("#widget-section-remove-icon-label").hidden = !(section?.customIcon || section?.icon);
+  $("#widget-section-page").value = String(section?.page ?? activeWidgetPage);
   $("#widget-section-width").value = String(section?.width || 4);
   $("#widget-section-collapsed").checked = Boolean(section?.collapsed);
   $("#widget-section-dialog").showModal();
@@ -2387,8 +2461,11 @@ $("#add-section-choice").onclick = () => {
 $("#widget-section-form").onsubmit = async event => {
   event.preventDefault();
   const existing = widgets.find(widget => widget.id === editingSectionId);
+  const page = Number($("#widget-section-page").value);
   const section = {
-    ...(existing || {type: "section", page: activeWidgetPage, side: activeWidgetPage === 0 ? "left" : "", width: 4, height: 1}),
+    ...(existing || {type: "section", width: 4, height: 1}),
+    page,
+    side: existing && page === existing.page ? existing.side : page === 0 ? "left" : "",
     name: $("#widget-section-name").value.trim(),
     icon: $("#widget-section-remove-icon").checked ? "" : (existing?.icon || ""),
     width: Number($("#widget-section-width").value),
@@ -2689,11 +2766,14 @@ async function saveSettings(closeAfterSave) {
     glass_opacity: $("#glass-opacity").value,
     bookmark_text_color: $("#bookmark-text-color").value,
     folder_text_color: $("#folder-text-color").value,
+    bookmark_spacing: $("#bookmark-spacing").value,
     default_icon: settings.default_icon || "",
     web_icon: settings.web_icon || "",
     widget_pages: $("#widget-page-count").value,
+    toggle_bookmark_folders: String($("#toggle-bookmark-folders").checked),
     widget_icon_style: $("#widget-icon-style").value,
     widget_font_size: $("#widget-font-size").value,
+    widget_refresh_interval: $("#widget-refresh-interval").value,
   };
   try {
     settings = await api("/api/settings", { method:"PUT", headers:{"Content-Type":"application/json"}, body:JSON.stringify(payload) });

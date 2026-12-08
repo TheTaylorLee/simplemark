@@ -45,7 +45,11 @@ Keep the frontend dependency-free and the runtime lightweight.
 ## Behavior to preserve
 
 - Bookmarks and folders remain hierarchical in storage and export. A single
-  top-level folder is shown and starts expanded.
+  top-level folder is shown and starts expanded. Normal folder navigation opens
+  one sibling at a time; the General setting can include all bookmark folders
+  in the Home page's expand/collapse-all action, and defaults off.
+- Appearance offers normal (default) and compact spacing for bookmark and
+  folder rows; keep folder icons separated in compact mode.
 - The folder editor offers a visual icon grid; preserve saved icon URLs,
   including icons outside the built-in choices, when editing or moving folders.
 - Bookmark links open in a new tab. Search-site URLs use `%s` as the query
@@ -80,10 +84,14 @@ Keep the frontend dependency-free and the runtime lightweight.
   require setup; authenticated upgrades keep their login and encrypt legacy
   widget credentials on login. Hash login passwords with bcrypt and protect
   application and API routes. Credential changes must be crash-resumable.
+  Login cookies and in-memory sessions expire after 30 days; a server restart
+  ends all sessions.
   `SIGUSR1` clears protected widget fields and requires a fresh setup.
 - The General settings tab controls zero to four optional widget pages, labeled
   0 through 3. The Widgets settings tab controls widget appearance and themed
-  service icons. Widget storage and API page IDs remain
+  service icons, and the global refresh interval (1–3600 seconds, default 10).
+  Refresh only when the tab is focused and keep existing data visible until
+  updated data arrives. Widget storage and API page IDs remain
   0 for Home and 1 through 4 for the numbered pages, preserving existing
   layouts. Keep widget page selection, draggable order, and
   resizable dimensions (one to four columns by one to three rows) synchronized
@@ -97,7 +105,8 @@ Keep the frontend dependency-free and the runtime lightweight.
   the icon and can be cloned from its context menu.
 - Widget sections are non-nested containers stored with widget configurations.
   Keep their contents, placement, and collapse state persistent; moving a
-  section moves its contents, while deletion can retain or remove those items.
+  section, including through its page editor, moves its contents, while deletion
+  can retain or remove those items.
   The header toggle collapses or expands all sections on the current page,
   tracks its next action per page, and starts with collapse on page load.
   Section icons use custom image uploads and can be cleared; retain support for

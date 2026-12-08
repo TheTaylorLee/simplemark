@@ -91,9 +91,12 @@ func defaultState() AppState {
 			"background_opacity": "100", "wallpaper_brightness": "100", "glass_enabled": "true", "glass_blur": "16",
 			"glass_color": "#1f2937", "glass_opacity": "55", "bookmark_text_color": "#ffffff",
 			"folder_text_color": "#ffffff", "default_icon": "", "web_icon": "",
-			"search_sites": defaultSearchSites,
-			"widget_pages": "0", "widget_icon_style": "colored", "widget_font_size": "15",
-			"auth_enabled": "false", "auth_username": "", "auth_password_hash": "",
+			"bookmark_spacing": "normal",
+			"search_sites":     defaultSearchSites,
+			"widget_pages":     "0", "widget_icon_style": "colored", "widget_font_size": "15",
+			"widget_refresh_interval": "10",
+			"toggle_bookmark_folders": "false",
+			"auth_enabled":            "false", "auth_username": "", "auth_password_hash": "",
 		},
 	}
 }
@@ -1540,6 +1543,14 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		input["widget_pages"] = strconv.Itoa(count)
 	}
+	if toggle, exists := input["toggle_bookmark_folders"]; exists && toggle != "true" && toggle != "false" {
+		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Bookmark folder toggle must be true or false"})
+		return
+	}
+	if spacing, exists := input["bookmark_spacing"]; exists && spacing != "normal" && spacing != "compact" {
+		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Bookmark spacing must be normal or compact"})
+		return
+	}
 	if style, exists := input["widget_icon_style"]; exists && style != "colored" && style != "light" && style != "dark" {
 		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Widget icon style must be colored, light, or dark"})
 		return
@@ -1552,13 +1563,21 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		input["widget_font_size"] = strconv.Itoa(size)
 	}
+	if interval, exists := input["widget_refresh_interval"]; exists {
+		seconds, err := strconv.Atoi(interval)
+		if err != nil || seconds < 1 || seconds > 3600 {
+			jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Widget refresh interval must be between 1 and 3600 seconds"})
+			return
+		}
+		input["widget_refresh_interval"] = strconv.Itoa(seconds)
+	}
 	allowed := map[string]bool{
 		"background": true, "background_mode": true, "background_color": true,
 		"background_opacity": true, "wallpaper_brightness": true, "glass_enabled": true, "glass_blur": true,
 		"glass_color": true, "glass_opacity": true, "bookmark_text_color": true,
-		"folder_text_color": true, "default_icon": true, "web_icon": true,
-		"search_sites": true, "widget_pages": true,
-		"widget_icon_style": true, "widget_font_size": true,
+		"folder_text_color": true, "bookmark_spacing": true, "default_icon": true, "web_icon": true,
+		"search_sites": true, "widget_pages": true, "toggle_bookmark_folders": true,
+		"widget_icon_style": true, "widget_font_size": true, "widget_refresh_interval": true,
 	}
 	if enabled, exists := authInput["auth_enabled"]; exists && enabled != "true" {
 		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Authentication cannot be disabled"})

@@ -29,7 +29,7 @@ import (
 
 const (
 	authCookieName       = "simplemark_session"
-	authSessionLifetime  = 12 * time.Hour
+	authSessionLifetime  = 30 * 24 * time.Hour
 	authLoginWindow      = 15 * time.Minute
 	authLoginMaxAttempts = 5
 	authMaxPasswordBytes = 1024

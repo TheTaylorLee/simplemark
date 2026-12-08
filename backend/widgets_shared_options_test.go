@@ -70,6 +70,45 @@ func TestCustomAPIRequestMappingsAndFormats(t *testing.T) {
 	}
 }
 
+func TestLegacyCustomAPIRefreshIntervalRemainsEditable(t *testing.T) {
+	setupAuthTestStore(t)
+	setupCredentials(t, "admin", "password")
+	for _, option := range widgetDefinitionByType["customapi"].Options {
+		if option.Name == "refresh_interval" {
+			t.Fatal("legacy refresh interval should not appear in the Custom API editor")
+		}
+	}
+	widget := WidgetConfig{
+		ID: "custom", Name: "Custom", Type: "customapi", Width: 4, Height: 1,
+		Options: map[string]string{"endpoint": "https://example.test", "refresh_interval": "12000"},
+	}
+	if err := appStore.Update(func(state *AppState) error {
+		return saveWidgetConfigs(state, []WidgetConfig{widget})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	stored, err := widgetConfigs(appStore.Snapshot())
+	if err != nil || len(stored) != 1 {
+		t.Fatalf("loading legacy widget failed: %+v %v", stored, err)
+	}
+	input := sanitizedWidget(stored[0])
+	input.Width = 2
+	payload, err := json.Marshal(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	widgetHandler(response, httptest.NewRequest(http.MethodPut, "/api/widgets/custom", bytes.NewReader(payload)))
+	if response.Code != http.StatusOK {
+		t.Fatalf("editing legacy widget failed: %d %s", response.Code, response.Body.String())
+	}
+	saved, err := widgetConfigs(appStore.Snapshot())
+	if err != nil || len(saved) != 1 || saved[0].Width != 2 || saved[0].Options["endpoint"] != "https://example.test" ||
+		saved[0].Options["refresh_interval"] != "12000" {
+		t.Fatalf("legacy widget data was not preserved: %+v %v", saved, err)
+	}
+}
+
 func TestCustomAPIDynamicListAndSafeTarget(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		_, _ = io.WriteString(writer, `{"entries":[{"id":"one","name":"First","state":"Ready"},{"id":"two","name":"Second","state":"Busy"}]}`)
