@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Simplemark</title>
   <link id="page-icon" rel="icon" href="/static/default-icon.svg?v=2">
-  <link rel="stylesheet" href="/static/app.css?v=40">
+  <link rel="stylesheet" href="/static/app.css?v=42">
 </head>
 <body>
   <header class="topbar">
@@ -58,6 +58,9 @@
     <section id="page-widget-panel" class="widget-area" aria-label="Page widgets" hidden>
       <div id="page-widget-list"></div>
     </section>
+    <section id="bottom-widget-panel" class="widget-area" aria-label="Widgets below bookmarks" hidden>
+      <div id="bottom-widget-list"></div>
+    </section>
   </main>
 
   <div id="context-menu" class="context-menu" hidden>
@@ -66,6 +69,10 @@
     <button data-action="edit">Edit</button>
     <button data-action="delete">Delete</button>
     <button data-action="move">Move</button>
+    <button data-action="resize-bookmarks" hidden>Resize bookmarks area</button>
+  </div>
+  <div id="bookmark-area-context-menu" class="context-menu" hidden>
+    <button type="button" data-action="resize-bookmarks">Resize bookmarks area</button>
   </div>
   <div id="widget-context-menu" class="context-menu" hidden></div>
 
@@ -162,6 +169,7 @@
       <nav class="settings-tabs" role="tablist" aria-label="Settings categories">
         <button type="button" role="tab" aria-selected="true" data-settings-tab="general">General</button>
         <button type="button" role="tab" aria-selected="false" data-settings-tab="appearance">Appearance</button>
+        <button type="button" role="tab" aria-selected="false" data-settings-tab="bookmarks">Bookmarks</button>
         <button type="button" role="tab" aria-selected="false" data-settings-tab="search">Search</button>
         <button type="button" role="tab" aria-selected="false" data-settings-tab="widgets">Widgets</button>
       </nav>
@@ -178,13 +186,6 @@
             </select>
           </label>
           <p class="settings-help">Page shortcuts: Alt+Home for the main page, Alt+0 through Alt+3 for enabled pages. Shortcuts are inactive while typing.</p>
-        </section>
-        <section>
-          <h3>Bookmarks</h3>
-          <label class="settings-checkbox"><input id="toggle-bookmark-folders" type="checkbox"> Include bookmark folders in the expand/collapse all button</label>
-          <button type="button" id="open-import-export-settings">Import / Export bookmarks</button>
-          <p class="settings-help">Permanently delete every bookmark and folder. This does not remove other settings or application data.</p>
-          <button type="button" id="delete-all-bookmarks" class="danger-button">Delete all bookmarks</button>
         </section>
         <section>
           <h3>Full backup</h3>
@@ -228,8 +229,7 @@
           <div id="background-image-settings">
             <label>Image opacity <span id="background-opacity-value"></span><input type="range" min="0" max="100" id="background-opacity"></label>
             <label>Wallpaper brightness <span id="wallpaper-brightness-value"></span><input type="range" min="0" max="200" id="wallpaper-brightness"></label>
-            <label>Upload background<input type="file" id="background-upload" accept="image/*"></label>
-            <button type="button" id="upload-background">Upload</button>
+            <label>Choose background image<input type="file" id="background-upload" accept="image/*"></label>
             <div id="background-grid" class="background-grid"></div>
           </div>
         </section>
@@ -246,29 +246,38 @@
           <label>Glass opacity <span id="glass-opacity-value"></span><input type="range" min="0" max="100" id="glass-opacity"></label>
         </section>
         <section>
-          <h3>Bookmarks</h3>
+          <h3>Text</h3>
+          <label>Primary Text Color<input type="color" id="folder-text-color"></label>
+          <label>Secondary Text Color<input type="color" id="bookmark-text-color"></label>
+        </section>
+        <section>
+          <h3>Icons</h3>
+          <label>Choose default icon<input type="file" id="default-icon-upload" accept="image/*"></label>
+          <p id="default-icon-preview"></p>
+          <button type="button" id="reset-default-icon">Use project default icon</button>
+          <label>Choose webpage tab icon<input type="file" id="web-icon-upload" accept="image/*,.ico"></label>
+          <p id="web-icon-preview"></p>
+          <button type="button" id="reset-web-icon">Use project default tab icon</button>
+        </section>
+      </div>
+      <div id="bookmarks-settings-panel" class="settings-panel" role="tabpanel" hidden>
+        <section>
+          <h3>Bookmark layout</h3>
           <label>Bookmark spacing
             <select id="bookmark-spacing">
               <option value="normal">Normal</option>
               <option value="compact">Compact</option>
             </select>
           </label>
+          <label>Bookmarks area height <span id="bookmark-panel-height-value">100%</span><input type="range" min="30" max="100" step="5" id="bookmark-panel-height"></label>
+          <p class="settings-help">Reduce the height to make a separate widget area appear below bookmarks. The full-height setting is the default.</p>
+          <label class="settings-checkbox"><input id="toggle-bookmark-folders" type="checkbox"> Include bookmark folders in the expand/collapse all button</label>
         </section>
         <section>
-          <h3>Text</h3>
-          <label>Bookmark text color<input type="color" id="bookmark-text-color"></label>
-          <label>Folder text color<input type="color" id="folder-text-color"></label>
-        </section>
-        <section>
-          <h3>Icons</h3>
-          <label>Upload default icon<input type="file" id="default-icon-upload" accept="image/*"></label>
-          <button type="button" id="upload-default-icon">Upload</button>
-          <p id="default-icon-preview"></p>
-          <button type="button" id="reset-default-icon">Use project default icon</button>
-          <label>Upload webpage tab icon<input type="file" id="web-icon-upload" accept="image/*,.ico"></label>
-          <button type="button" id="upload-web-icon">Upload webpage icon</button>
-          <p id="web-icon-preview"></p>
-          <button type="button" id="reset-web-icon">Use project default tab icon</button>
+          <h3>Bookmark actions</h3>
+          <button type="button" id="open-import-export-settings">Import / Export bookmarks</button>
+          <p class="settings-help">Permanently delete every bookmark and folder. This does not remove other settings or application data.</p>
+          <button type="button" id="delete-all-bookmarks" class="danger-button">Delete all bookmarks</button>
         </section>
       </div>
       <div id="search-settings-panel" class="settings-panel" role="tabpanel" hidden>
@@ -334,6 +343,6 @@
     </svg>
   </button>
   <script src="/static/password-peek.js?v=1"></script>
-  <script src="/static/app.js?v=39"></script>
+  <script src="/static/app.js?v=41"></script>
 </body>
 </html>

@@ -2239,7 +2239,7 @@ func TestSettingsEndpointsDoNotReturnWidgetConfigurations(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, method := range []string{http.MethodGet, http.MethodPut} {
-		body := strings.NewReader(`{"widget_pages":"4","widget_icon_style":"light","widget_font_size":"16","widget_refresh_interval":"20","toggle_bookmark_folders":"true","bookmark_spacing":"compact","home_url":"https://changed.example","show_home_button":"true","wallpaper_brightness":"125"}`)
+		body := strings.NewReader(`{"widget_pages":"4","widget_icon_style":"light","widget_font_size":"16","widget_refresh_interval":"20","toggle_bookmark_folders":"true","bookmark_spacing":"compact","bookmark_panel_height":"75","home_url":"https://changed.example","show_home_button":"true","wallpaper_brightness":"125"}`)
 		response := httptest.NewRecorder()
 		settingsHandler(response, httptest.NewRequest(method, "/api/settings", body))
 		if response.Code != http.StatusOK {
@@ -2264,6 +2264,10 @@ func TestSettingsEndpointsDoNotReturnWidgetConfigurations(t *testing.T) {
 		if method == http.MethodGet && !strings.Contains(response.Body.String(), `"bookmark_spacing":"normal"`) ||
 			method == http.MethodPut && !strings.Contains(response.Body.String(), `"bookmark_spacing":"compact"`) {
 			t.Fatalf("settings response did not return bookmark spacing: %s", response.Body.String())
+		}
+		if method == http.MethodGet && !strings.Contains(response.Body.String(), `"bookmark_panel_height":"100"`) ||
+			method == http.MethodPut && !strings.Contains(response.Body.String(), `"bookmark_panel_height":"75"`) {
+			t.Fatalf("settings response did not return bookmark panel height: %s", response.Body.String())
 		}
 		if method == http.MethodGet && !strings.Contains(response.Body.String(), `"widget_refresh_interval":"10"`) ||
 			method == http.MethodPut && !strings.Contains(response.Body.String(), `"widget_refresh_interval":"20"`) {
@@ -2313,6 +2317,13 @@ func TestSettingsEndpointsDoNotReturnWidgetConfigurations(t *testing.T) {
 	settingsHandler(response, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"bookmark_spacing":"normal"}`)))
 	if response.Code != http.StatusOK || appStore.Snapshot().Settings["bookmark_spacing"] != "normal" {
 		t.Fatalf("normal bookmark spacing was not saved: %d %s", response.Code, response.Body.String())
+	}
+	for _, height := range []string{"29", "101", "not-a-number"} {
+		response = httptest.NewRecorder()
+		settingsHandler(response, httptest.NewRequest(http.MethodPut, "/api/settings", strings.NewReader(`{"bookmark_panel_height":"`+height+`"}`)))
+		if response.Code != http.StatusBadRequest || appStore.Snapshot().Settings["bookmark_panel_height"] != "75" {
+			t.Fatalf("invalid bookmark panel height %q was not rejected: %d %s", height, response.Code, response.Body.String())
+		}
 	}
 	for _, interval := range []string{"0", "3601", "2.5", "invalid"} {
 		response = httptest.NewRecorder()

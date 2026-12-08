@@ -8,7 +8,7 @@ class Element {
   constructor() {
     this.children = [];
     this.dataset = {};
-    this.style = { setProperty() {} };
+    this.style = { values: {}, setProperty(name, value) { this.values[name] = value; } };
     this.classList = { add: (...names) => { this.className += ` ${names.join(" ")}`; }, toggle() {} };
     this.attributes = {};
     this.textContent = "";
@@ -23,7 +23,7 @@ class Element {
   get childElementCount() { return this.children.length; }
 }
 
-test("bookmark spacing loads, saves, and applies both appearance choices", async () => {
+test("bookmark settings load, save, and apply appearance values", async () => {
   const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
   const applyStart = source.indexOf("function applySettings()");
   const applyEnd = source.indexOf("\nfunction parseSearchSites(", applyStart);
@@ -33,9 +33,12 @@ test("bookmark spacing loads, saves, and applies both appearance choices", async
   const saveEnd = source.indexOf('\n$("#settings-form").onsubmit', saveStart);
   const elements = new Map();
   const classes = new Set();
-  let saved = {auth_username: "admin", bookmark_spacing: "compact"};
+  let saved = {
+    auth_username: "admin", bookmark_spacing: "compact", bookmark_panel_height: "75",
+    bookmark_text_color: "#123456", folder_text_color: "#abcdef",
+  };
   const context = {
-    settings: {}, searchSites: [],
+    settings: {}, searchSites: [], widgets: [],
     $: selector => {
       if (!elements.has(selector)) elements.set(selector, new Element());
       return elements.get(selector);
@@ -59,13 +62,18 @@ test("bookmark spacing loads, saves, and applies both appearance choices", async
   vm.runInContext(source.slice(applyStart, applyEnd) + source.slice(openStart, openEnd) + source.slice(saveStart, saveEnd), context);
   await context.openSettings();
   assert.equal(context.$("#bookmark-spacing").value, "compact");
+  assert.equal(context.$("#bookmark-panel-height").value, "75");
   assert.equal(context.$("#widget-refresh-interval").value, "10");
   context.applySettings();
   assert.equal(classes.has("compact-bookmarks"), true);
+  assert.equal(context.document.documentElement.style.values["--secondary-text"], "#123456");
+  assert.equal(context.document.documentElement.style.values["--primary-text"], "#abcdef");
   context.$("#bookmark-spacing").value = "normal";
+  context.$("#bookmark-panel-height").value = "60";
   context.$("#widget-refresh-interval").value = "20";
   await context.saveSettings(false);
   assert.equal(saved.bookmark_spacing, "normal");
+  assert.equal(saved.bookmark_panel_height, "60");
   assert.equal(saved.widget_refresh_interval, "20");
   assert.equal(classes.has("compact-bookmarks"), false);
   context.$("#bookmark-spacing").value = "compact";
@@ -75,6 +83,64 @@ test("bookmark spacing loads, saves, and applies both appearance choices", async
   delete saved.bookmark_spacing;
   await context.openSettings();
   assert.equal(context.$("#bookmark-spacing").value, "normal");
+});
+
+test("primary and secondary text colors cover their UI roles", () => {
+  const css = fs.readFileSync(path.join(__dirname, "static", "app.css"), "utf8");
+  for (const selector of ["button", ".folder-name", ".service-widget-title", ".widget-section-toggle"]) {
+    const rule = css.slice(css.indexOf(`${selector} {`));
+    assert.match(rule, /color:\s*var\(--primary-text\)/, `${selector} should use primary text color`);
+  }
+  for (const selector of [".bookmark-link", ".shortcut-link", ".search-wrap input", ".widget-value-label", ".service-widget"]) {
+    const rule = css.slice(css.indexOf(`${selector} {`));
+    assert.match(rule, /color:\s*(?:color-mix\([^;]*var\(--secondary-text\)|var\(--secondary-text\))/,
+      `${selector} should use secondary text color`);
+  }
+});
+
+test("text color controls are in Appearance rather than Bookmarks settings", () => {
+  const template = fs.readFileSync(path.join(__dirname, "templates", "index.html"), "utf8");
+  const appearanceStart = template.indexOf('id="appearance-settings-panel"');
+  const bookmarksStart = template.indexOf('id="bookmarks-settings-panel"');
+  const searchStart = template.indexOf('id="search-settings-panel"');
+  const appearance = template.slice(appearanceStart, bookmarksStart);
+  const bookmarks = template.slice(bookmarksStart, searchStart);
+  assert.ok(appearance.indexOf("Primary Text Color") < appearance.indexOf("Secondary Text Color"));
+  assert.match(appearance, /id="folder-text-color"/);
+  assert.match(appearance, /id="bookmark-text-color"/);
+  assert.doesNotMatch(bookmarks, /id="folder-text-color"|id="bookmark-text-color"/);
+});
+
+test("choosing a file starts its upload and file controls use themed buttons", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const start = source.indexOf("function bindFileUpload(");
+  const end = source.indexOf("\nbindFileUpload($(\"#background-upload\")", start);
+  assert.ok(start >= 0 && end > start);
+  const alerts = [];
+  const context = {alert: message => alerts.push(message)};
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end), context);
+
+  const input = new Element();
+  const file = {name: "icon.svg"};
+  input.files = [file];
+  let uploaded;
+  context.bindFileUpload(input, async selected => { uploaded = selected; });
+  await input.onchange();
+  assert.equal(uploaded, file);
+  assert.equal(input.disabled, false);
+
+  const failedInput = new Element();
+  failedInput.files = [file];
+  context.bindFileUpload(failedInput, async () => { throw new Error("offline"); });
+  await failedInput.onchange();
+  assert.deepEqual(alerts, ["Upload failed: offline"]);
+  assert.equal(failedInput.disabled, false);
+
+  const template = fs.readFileSync(path.join(__dirname, "templates", "index.html"), "utf8");
+  assert.doesNotMatch(template, /id="upload-(?:background|default-icon|web-icon)"/);
+  const css = fs.readFileSync(path.join(__dirname, "static", "app.css"), "utf8");
+  assert.match(css, /input\[type="file"\]::file-selector-button/);
 });
 
 function widgetLoadingContext() {
@@ -947,7 +1013,7 @@ test("clicking page content clears search while clicks in search controls preser
   const end = source.indexOf('\ndocument.addEventListener("keydown", event => {', start);
   assert.ok(start >= 0 && end > start);
   const elements = Object.fromEntries(
-    ["#context-menu", "#widget-context-menu", "#search"].map(selector => [selector, new Element()]),
+    ["#context-menu", "#bookmark-area-context-menu", "#widget-context-menu", "#search"].map(selector => [selector, new Element()]),
   );
   const timers = [];
   let documentClick;

@@ -56,8 +56,8 @@ async function load() {
 function applySettings() {
   const root = document.documentElement;
   root.style.setProperty("--page-color", settings.background_color || "#111827");
-  root.style.setProperty("--bookmark-text", settings.bookmark_text_color || "#ffffff");
-  root.style.setProperty("--folder-text", settings.folder_text_color || "#ffffff");
+  root.style.setProperty("--secondary-text", settings.bookmark_text_color || "#ffffff");
+  root.style.setProperty("--primary-text", settings.folder_text_color || "#ffffff");
   root.style.setProperty("--glass-blur", `${settings.glass_blur || 16}px`);
   root.style.setProperty("--widget-font-size", `${settings.widget_font_size || 15}px`);
   root.style.setProperty("--glass", hexToRgba(settings.glass_color || "#1f2937", Number(settings.glass_opacity || 55) / 100));
@@ -66,12 +66,20 @@ function applySettings() {
   const useImage = settings.background_mode === "image" && Boolean(settings.background);
   document.body.classList.toggle("custom-background", useImage);
   document.body.classList.toggle("compact-bookmarks", settings.bookmark_spacing === "compact");
+  root.style.setProperty("--bookmark-height", String(bookmarkPanelHeight()));
+  root.style.setProperty("--bookmark-height-mobile", `${bookmarkPanelHeight() * 0.48}vh`);
   if (useImage) document.body.style.setProperty("--page-image", `url("/backgrounds/${encodeURIComponent(settings.background)}")`);
   $("#page-icon").href = settings.web_icon || BUILTIN_ICON_URL;
   $("#logout-button").hidden = settings.auth_enabled !== "true";
   for (const panel of document.querySelectorAll(".dashboard-panel")) {
     panel.classList.toggle("no-glass", settings.glass_enabled !== "true");
   }
+}
+
+function bookmarkPanelHeight() {
+  const saved = Number(settings.bookmark_panel_height || 100);
+  const height = Number.isFinite(saved) ? Math.min(100, Math.max(30, saved)) : 100;
+  return widgets.some(widget => widget.page === 0 && widget.side === "bottom") ? Math.min(height, 80) : height;
 }
 
 function parseSearchSites(raw) {
@@ -132,8 +140,16 @@ function renderWidgetPages() {
   $("#bookmark-panel").hidden = !isMainPage;
   $("#left-widget-panel").hidden = !isMainPage;
   $("#right-widget-panel").hidden = !isMainPage;
+  const bookmarkHeight = bookmarkPanelHeight();
+  const bottomPanel = $("#bottom-widget-panel");
+  bottomPanel.hidden = !isMainPage || bookmarkHeight >= 100;
+  const dashboard = $("#dashboard-shell");
+  dashboard.classList.toggle("home-bottom-active", isMainPage && bookmarkHeight < 100);
+  dashboard.style.gridTemplateRows = activeWidgetPage > 0 ? "1fr" : bookmarkHeight < 100
+    ? `${bookmarkHeight}fr ${100 - bookmarkHeight}fr`
+    : "1fr 0fr";
   $("#page-widget-panel").hidden = isMainPage;
-  $("#dashboard-shell").classList.toggle("widget-page-active", activeWidgetPage > 0);
+  dashboard.classList.toggle("widget-page-active", activeWidgetPage > 0);
   if (nav.hidden) return;
   for (let page = 1; page <= pageCount; page += 1) {
     const button = document.createElement("button");
@@ -195,7 +211,8 @@ document.addEventListener("keydown", event => {
 });
 
 function widgetSide(widget, index) {
-  return widget.side === "left" || widget.side === "right" ? widget.side : index % 2 === 0 ? "left" : "right";
+  return widget.side === "left" || widget.side === "right" || widget.side === "bottom"
+    ? widget.side : index % 2 === 0 ? "left" : "right";
 }
 
 function renderWidgets() {
@@ -205,14 +222,17 @@ function renderWidgets() {
   renderSectionToggle();
   const leftList = $("#left-widget-list");
   const rightList = $("#right-widget-list");
+  const bottomList = $("#bottom-widget-list");
   const fullList = $("#page-widget-list");
   leftList.replaceChildren();
   rightList.replaceChildren();
+  bottomList.replaceChildren();
   fullList.replaceChildren();
 
   if (activeWidgetPage === 0) {
     renderWidgetColumn(leftList, pageWidgets.filter((widget, index) => widgetSide(widget, index) === "left"), "Left widgets", "left");
     renderWidgetColumn(rightList, pageWidgets.filter((widget, index) => widgetSide(widget, index) === "right"), "Right widgets", "right");
+    renderWidgetColumn(bottomList, pageWidgets.filter(widget => widget.side === "bottom"), "Widgets below bookmarks", "bottom");
     return;
   }
 
@@ -662,7 +682,8 @@ for (const panel of document.querySelectorAll(".widget-area")) {
   panel.addEventListener("contextmenu", event => {
     if (event.target.closest(".service-widget, .widget-section")) return;
     event.preventDefault();
-    const side = event.target.closest("[data-widget-side]")?.dataset.widgetSide || "left";
+    const side = event.target.closest("[data-widget-side]")?.dataset.widgetSide ||
+      (panel.id === "bottom-widget-panel" ? "bottom" : "left");
     showWidgetContextMenu(event, [{
       label: "Add widget",
       run: () => openWidgetTypeDialog(activeWidgetPage, side),
@@ -1006,7 +1027,7 @@ function renderWidgetValues(target, data) {
 function widgetAdditionalColor(color) {
   if (color === "black") return "#111";
   if (color === "white") return "#fff";
-  return "var(--bookmark-text)";
+  return "var(--secondary-text)";
 }
 
 function calendarEventDate(value) {
@@ -1433,13 +1454,27 @@ function openContext(event) {
   event.preventDefault();
   contextNodeId = Number(event.currentTarget.dataset.id);
   const menu = $("#context-menu");
+  const node = nodes.find(item => item.id === contextNodeId);
+  menu.querySelector("[data-action='resize-bookmarks']").hidden = node?.kind !== "bookmark";
   menu.hidden = false;
   menu.style.left = `${Math.min(event.clientX, innerWidth - 160)}px`;
-  menu.style.top = `${Math.min(event.clientY, innerHeight - 150)}px`;
+  menu.style.top = `${Math.max(4, Math.min(event.clientY, innerHeight - menu.offsetHeight - 8))}px`;
+}
+
+async function openBookmarkSettings() {
+  try {
+    await openSettings();
+    selectSettingsTab("bookmarks");
+    $("#settings-dialog").showModal();
+    $("#bookmark-panel-height").focus();
+  } catch (error) {
+    alert(error.message);
+  }
 }
 
 document.addEventListener("click", event => {
   $("#context-menu").hidden = true;
+  $("#bookmark-area-context-menu").hidden = true;
   $("#widget-context-menu").hidden = true;
   if (event.target instanceof Element && event.target.closest("#search, #clear-search")) return;
   const search = $("#search");
@@ -1450,14 +1485,32 @@ document.addEventListener("click", event => {
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") {
     $("#context-menu").hidden = true;
+    $("#bookmark-area-context-menu").hidden = true;
     $("#widget-context-menu").hidden = true;
   }
+});
+$("#bookmark-panel").addEventListener("contextmenu", event => {
+  if (event.target.closest(".tree-row, .shortcut, .service-widget")) return;
+  event.preventDefault();
+  const menu = $("#bookmark-area-context-menu");
+  menu.hidden = false;
+  menu.style.left = `${Math.max(4, Math.min(event.clientX, innerWidth - 180))}px`;
+  menu.style.top = `${Math.max(4, Math.min(event.clientY, innerHeight - 60))}px`;
+});
+$("#bookmark-area-context-menu").addEventListener("click", async event => {
+  if (event.target.dataset.action !== "resize-bookmarks") return;
+  $("#bookmark-area-context-menu").hidden = true;
+  await openBookmarkSettings();
 });
 $("#context-menu").addEventListener("click", async event => {
   const action = event.target.dataset.action;
   if (!action) return;
   const node = nodes.find(item => item.id === contextNodeId);
   if (!node) return;
+  if (action === "resize-bookmarks") {
+    await openBookmarkSettings();
+    return;
+  }
   if (action === "add-bookmark") openNodeDialog(null, node.kind === "folder" ? node.id : node.parentId, false, "bookmark");
   if (action === "add-folder") openNodeDialog(null, node.kind === "folder" ? node.id : node.parentId, false, "folder");
   if (action === "edit") openNodeDialog(node);
@@ -1822,6 +1875,9 @@ async function openSettings() {
   $("#bookmark-text-color").value = settings.bookmark_text_color || "#ffffff";
   $("#folder-text-color").value = settings.folder_text_color || "#ffffff";
   $("#bookmark-spacing").value = settings.bookmark_spacing || "normal";
+  $("#bookmark-panel-height").value = String(bookmarkPanelHeight());
+  $("#bookmark-panel-height").max = widgets.some(widget => widget.page === 0 && widget.side === "bottom") ? "80" : "100";
+  $("#bookmark-panel-height-value").textContent = `${$("#bookmark-panel-height").value}%`;
   $("#widget-page-count").value = settings.widget_pages || "0";
   $("#toggle-bookmark-folders").checked = settings.toggle_bookmark_folders === "true";
   $("#widget-icon-style").value = settings.widget_icon_style || "colored";
@@ -1863,6 +1919,7 @@ function selectSettingsTab(tabName) {
   }
   $("#general-settings-panel").hidden = tabName !== "general";
   $("#appearance-settings-panel").hidden = tabName !== "appearance";
+  $("#bookmarks-settings-panel").hidden = tabName !== "bookmarks";
   $("#search-settings-panel").hidden = tabName !== "search";
   $("#widgets-settings-panel").hidden = tabName !== "widgets";
 }
@@ -2671,6 +2728,10 @@ $("#add-search-site").addEventListener("click", () => {
   });
 });
 
+$("#bookmark-panel-height").addEventListener("input", () => {
+  $("#bookmark-panel-height-value").textContent = `${$("#bookmark-panel-height").value}%`;
+});
+
 async function renderBackgrounds() {
   const names = await api("/api/backgrounds");
   const grid = $("#background-grid");
@@ -2699,35 +2760,47 @@ async function renderBackgrounds() {
   }
 }
 
-$("#upload-background").onclick = async () => {
-  const file = $("#background-upload").files[0];
-  if (!file) return;
-  const form = new FormData(); form.append("file", file);
-  const result = await api("/api/backgrounds", { method:"POST", body:form });
+function bindFileUpload(input, upload) {
+  input.addEventListener("change", async () => {
+    const file = input.files[0];
+    if (!file) return;
+    input.disabled = true;
+    try {
+      await upload(file);
+    } catch (error) {
+      alert(`Upload failed: ${error.message}`);
+    } finally {
+      input.disabled = false;
+    }
+  });
+}
+
+bindFileUpload($("#background-upload"), async file => {
+  const form = new FormData();
+  form.append("file", file);
+  const result = await api("/api/backgrounds", {method:"POST", body:form});
   settings.background = result.name;
   $("#background-mode").value = "image";
   updateBackgroundSettings();
   await renderBackgrounds();
-};
+});
 
-$("#upload-default-icon").onclick = async () => {
-  const file = $("#default-icon-upload").files[0];
-  if (!file) return;
-  const form = new FormData(); form.append("file", file);
-  const result = await api("/api/icons", { method:"POST", body:form });
+bindFileUpload($("#default-icon-upload"), async file => {
+  const form = new FormData();
+  form.append("file", file);
+  const result = await api("/api/icons", {method:"POST", body:form});
   settings.default_icon = result.url;
   $("#default-icon-preview").textContent = "Default icon selected";
-};
+});
 
-$("#upload-web-icon").onclick = async () => {
-  const file = $("#web-icon-upload").files[0];
-  if (!file) return;
-  const form = new FormData(); form.append("file", file);
-  const result = await api("/api/icons", { method:"POST", body:form });
+bindFileUpload($("#web-icon-upload"), async file => {
+  const form = new FormData();
+  form.append("file", file);
+  const result = await api("/api/icons", {method:"POST", body:form});
   settings.web_icon = result.url;
   $("#web-icon-preview").textContent = "Custom webpage icon selected";
   $("#page-icon").href = result.url;
-};
+});
 
 $("#reset-default-icon").onclick = () => {
   settings.default_icon = "";
@@ -2767,6 +2840,7 @@ async function saveSettings(closeAfterSave) {
     bookmark_text_color: $("#bookmark-text-color").value,
     folder_text_color: $("#folder-text-color").value,
     bookmark_spacing: $("#bookmark-spacing").value,
+    bookmark_panel_height: $("#bookmark-panel-height").value,
     default_icon: settings.default_icon || "",
     web_icon: settings.web_icon || "",
     widget_pages: $("#widget-page-count").value,

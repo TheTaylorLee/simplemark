@@ -967,7 +967,7 @@ func widgetHandler(w http.ResponseWriter, r *http.Request) {
 			if page == 0 {
 				// Preserve the displayed side of legacy widgets before their indexes change.
 				for position, widgetIndex := range pageWidgetIndices(widgets, page) {
-					if widgets[widgetIndex].Side != "left" && widgets[widgetIndex].Side != "right" {
+					if !isHomeWidgetSide(widgets[widgetIndex].Side) {
 						widgets[widgetIndex].Side = "left"
 						if position%2 != 0 {
 							widgets[widgetIndex].Side = "right"
@@ -1308,6 +1308,17 @@ func sortPageWidgets(widgets []WidgetConfig, page int) {
 	}
 }
 
+func isHomeWidgetSide(side string) bool {
+	return side == "left" || side == "right" || side == "bottom"
+}
+
+func validWidgetSide(page int, side string) bool {
+	if page == 0 {
+		return side == "" || isHomeWidgetSide(side)
+	}
+	return side == "" || side == "left" || side == "right"
+}
+
 func validateWidgetSection(widget WidgetConfig, widgets []WidgetConfig) error {
 	if widget.SectionID == "" {
 		return nil
@@ -1337,7 +1348,7 @@ func widgetMoveHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
 	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Page < 0 || input.Page > maxWidgetPage || input.Position < 0 ||
-		(input.Page == 0 && input.Side != "left" && input.Side != "right") || (input.Page != 0 && input.Side != "") {
+		(input.Page == 0 && !isHomeWidgetSide(input.Side)) || (input.Page != 0 && input.Side != "") {
 		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Invalid widget placement"})
 		return
 	}
@@ -1350,7 +1361,7 @@ func widgetMoveHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		// Freeze legacy alternating sides before order changes.
 		for position, index := range pageWidgetIndices(widgets, 0) {
-			if widgets[index].Side != "left" && widgets[index].Side != "right" {
+			if !isHomeWidgetSide(widgets[index].Side) {
 				widgets[index].Side = "left"
 				if position%2 != 0 {
 					widgets[index].Side = "right"
@@ -1462,7 +1473,7 @@ func validateWidgetConfig(widget WidgetConfig) error {
 		if strings.TrimSpace(widget.Name) == "" || len(widget.Name) > 120 {
 			return errors.New("Section name is required and must be 120 characters or fewer")
 		}
-		if widget.Page < 0 || widget.Page > maxWidgetPage || (widget.Side != "" && widget.Side != "left" && widget.Side != "right") || widget.SectionID != "" {
+		if widget.Page < 0 || widget.Page > maxWidgetPage || !validWidgetSide(widget.Page, widget.Side) || widget.SectionID != "" {
 			return errors.New("Invalid section placement")
 		}
 		if widget.Width < 1 || widget.Width > 4 {
@@ -1483,8 +1494,8 @@ func validateWidgetConfig(widget WidgetConfig) error {
 	if widget.Page < 0 || widget.Page > maxWidgetPage {
 		return errors.New("Widget page must be between 0 and 4")
 	}
-	if widget.Side != "" && widget.Side != "left" && widget.Side != "right" {
-		return errors.New("Widget side must be left or right")
+	if !validWidgetSide(widget.Page, widget.Side) {
+		return errors.New("Widget side must be left or right, or bottom on Home")
 	}
 	maxWidth, maxHeight := widgetSizeLimits(widget.Type)
 	if widget.Width < 1 || widget.Width > maxWidth || widget.Height < 1 || widget.Height > maxHeight {

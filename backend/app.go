@@ -91,9 +91,9 @@ func defaultState() AppState {
 			"background_opacity": "100", "wallpaper_brightness": "100", "glass_enabled": "true", "glass_blur": "16",
 			"glass_color": "#1f2937", "glass_opacity": "55", "bookmark_text_color": "#ffffff",
 			"folder_text_color": "#ffffff", "default_icon": "", "web_icon": "",
-			"bookmark_spacing": "normal",
-			"search_sites":     defaultSearchSites,
-			"widget_pages":     "0", "widget_icon_style": "colored", "widget_font_size": "15",
+			"bookmark_spacing": "normal", "bookmark_panel_height": "100",
+			"search_sites": defaultSearchSites,
+			"widget_pages": "0", "widget_icon_style": "colored", "widget_font_size": "15",
 			"widget_refresh_interval": "10",
 			"toggle_bookmark_folders": "false",
 			"auth_enabled":            "false", "auth_username": "", "auth_password_hash": "",
@@ -1551,6 +1551,14 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Bookmark spacing must be normal or compact"})
 		return
 	}
+	if height, exists := input["bookmark_panel_height"]; exists {
+		value, err := strconv.Atoi(height)
+		if err != nil || value < 30 || value > 100 {
+			jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Bookmarks area height must be between 30 and 100"})
+			return
+		}
+		input["bookmark_panel_height"] = strconv.Itoa(value)
+	}
 	if style, exists := input["widget_icon_style"]; exists && style != "colored" && style != "light" && style != "dark" {
 		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Widget icon style must be colored, light, or dark"})
 		return
@@ -1575,7 +1583,7 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 		"background": true, "background_mode": true, "background_color": true,
 		"background_opacity": true, "wallpaper_brightness": true, "glass_enabled": true, "glass_blur": true,
 		"glass_color": true, "glass_opacity": true, "bookmark_text_color": true,
-		"folder_text_color": true, "bookmark_spacing": true, "default_icon": true, "web_icon": true,
+		"folder_text_color": true, "bookmark_spacing": true, "bookmark_panel_height": true, "default_icon": true, "web_icon": true,
 		"search_sites": true, "widget_pages": true, "toggle_bookmark_folders": true,
 		"widget_icon_style": true, "widget_font_size": true, "widget_refresh_interval": true,
 	}

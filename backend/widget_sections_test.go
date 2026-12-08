@@ -96,6 +96,49 @@ func TestWidgetSectionPlacementAndDeletion(t *testing.T) {
 	}
 }
 
+func TestHomeBottomWidgetPlacement(t *testing.T) {
+	oldStore := appStore
+	store, err := openStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	appStore = store
+	t.Cleanup(func() {
+		_ = store.db.Close()
+		appStore = oldStore
+	})
+	initial := []WidgetConfig{
+		{ID: "section", Type: "section", Name: "Bottom", Page: 0, Side: "left", Width: 4, Height: 1},
+		{ID: "child", Type: "shortcut", Name: "Shortcut", Href: "https://example.com", Page: 0, Side: "left", SectionID: "section", Width: 1, Height: 1},
+	}
+	if err := appStore.Update(func(state *AppState) error { return saveWidgetConfigs(state, initial) }); err != nil {
+		t.Fatal(err)
+	}
+	move := func(payload string, want int) {
+		t.Helper()
+		response := httptest.NewRecorder()
+		widgetHandler(response, httptest.NewRequest(http.MethodPost, "/api/widgets/move", strings.NewReader(payload)))
+		if response.Code != want {
+			t.Fatalf("move %s: %d %s", payload, response.Code, response.Body.String())
+		}
+	}
+	move(`{"id":"section","page":0,"side":"bottom","position":0}`, http.StatusOK)
+	move(`{"id":"child","page":0,"side":"bottom","sectionId":"section","position":0}`, http.StatusOK)
+	move(`{"id":"child","page":1,"side":"bottom","position":0}`, http.StatusBadRequest)
+	saved, err := widgetConfigs(appStore.Snapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, widget := range saved {
+		if widget.Side != "bottom" || widget.Page != 0 {
+			t.Fatalf("widget did not retain bottom Home placement: %+v", widget)
+		}
+		if err := validateWidgetConfig(widget); err != nil {
+			t.Fatalf("valid bottom placement failed config validation: %v", err)
+		}
+	}
+}
+
 func TestWidgetSectionEditMovesContentsBetweenPages(t *testing.T) {
 	oldStore := appStore
 	store, err := openStore(t.TempDir())
