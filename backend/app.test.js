@@ -493,6 +493,7 @@ test("bookmark context menus expose copy link and disable it for folders", () =>
       {id: 2, kind: "folder"},
     ],
     contextNodeId: null, innerWidth: 1024, innerHeight: 768, URL,
+    positionContextMenu: menu => { menu.hidden = false; },
   };
   vm.createContext(context);
   vm.runInContext(source.slice(source.indexOf("function referenceURL("), source.indexOf("\nfunction widgetServiceURL(", source.indexOf("function referenceURL("))) +
@@ -510,6 +511,24 @@ test("bookmark context menus expose copy link and disable it for folders", () =>
   assert.equal(copyButton.disabled, true);
   const template = fs.readFileSync(path.join(__dirname, "templates", "index.html"), "utf8");
   assert.match(template, /<button[^>]+data-action="copy-link">Copy link<\/button>/);
+});
+
+test("context menus fit the viewport using their actual size", () => {
+  const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const start = source.indexOf("function positionContextMenu(");
+  const end = source.indexOf("\nfunction showWidgetContextMenu(", start);
+  assert.ok(start >= 0 && end > start);
+  const context = {innerWidth: 320, innerHeight: 240};
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end), context);
+  const menu = Object.assign(new Element(), {hidden: true, offsetWidth: 180, offsetHeight: 76});
+  context.positionContextMenu(menu, {clientX: 310, clientY: 235});
+  assert.equal(menu.hidden, false);
+  assert.equal(menu.style.left, "136px");
+  assert.equal(menu.style.top, "156px");
+  context.positionContextMenu(menu, {clientX: 0, clientY: 0});
+  assert.equal(menu.style.left, "4px");
+  assert.equal(menu.style.top, "4px");
 });
 
 test("section toggle uses one static icon", () => {

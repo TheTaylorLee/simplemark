@@ -59,6 +59,11 @@ optional examples:
 
 ## Development and validation
 
+Treat `version` as the application version. On each new development branch,
+increment its second numeric component once, preserving the other components.
+Add brief changes to the current version in `CHANGELOG.md` as work proceeds,
+and mark the version released when releasing it.
+
 Keep the Go API, settings form and frontend payloads consistent. Add focused
 tests for new backend behavior, update relevant guidance when behavior or
 deployment changes, and avoid unrelated edits. Run focused checks as applicable:

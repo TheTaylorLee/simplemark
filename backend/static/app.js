@@ -701,6 +701,12 @@ function bindWidgetDropZone(column, page, side, sectionId = "") {
   };
 }
 
+function positionContextMenu(menu, event) {
+  menu.hidden = false;
+  menu.style.left = `${Math.max(4, Math.min(event.clientX, innerWidth - menu.offsetWidth - 4))}px`;
+  menu.style.top = `${Math.max(4, Math.min(event.clientY, innerHeight - menu.offsetHeight - 8))}px`;
+}
+
 function showWidgetContextMenu(event, actions) {
   const menu = $("#widget-context-menu");
   menu.replaceChildren();
@@ -715,9 +721,7 @@ function showWidgetContextMenu(event, actions) {
     };
     menu.appendChild(button);
   }
-  menu.hidden = false;
-  menu.style.left = `${Math.max(4, Math.min(event.clientX, innerWidth - 180))}px`;
-  menu.style.top = `${Math.max(4, Math.min(event.clientY, innerHeight - menu.offsetHeight - 8))}px`;
+  positionContextMenu(menu, event);
 }
 
 for (const panel of document.querySelectorAll(".widget-area")) {
@@ -1499,9 +1503,7 @@ function openContext(event) {
   const node = nodes.find(item => item.id === contextNodeId);
   menu.querySelector("[data-action='copy-link']").disabled = !referenceURL(node?.url);
   menu.querySelector("[data-action='resize-bookmarks']").hidden = node?.kind !== "bookmark";
-  menu.hidden = false;
-  menu.style.left = `${Math.min(event.clientX, innerWidth - 160)}px`;
-  menu.style.top = `${Math.max(4, Math.min(event.clientY, innerHeight - menu.offsetHeight - 8))}px`;
+  positionContextMenu(menu, event);
 }
 
 async function openBookmarkSettings() {
@@ -1536,9 +1538,7 @@ $("#bookmark-panel").addEventListener("contextmenu", event => {
   if (event.target.closest(".tree-row, .shortcut, .service-widget")) return;
   event.preventDefault();
   const menu = $("#bookmark-area-context-menu");
-  menu.hidden = false;
-  menu.style.left = `${Math.max(4, Math.min(event.clientX, innerWidth - 180))}px`;
-  menu.style.top = `${Math.max(4, Math.min(event.clientY, innerHeight - 60))}px`;
+  positionContextMenu(menu, event);
 });
 $("#bookmark-area-context-menu").addEventListener("click", async event => {
   if (event.target.dataset.action !== "resize-bookmarks") return;

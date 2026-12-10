@@ -1,0 +1,64 @@
+# Changelog
+
+## v1.12.0 (unreleased)
+
+- Added copy-link actions for bookmarks, widgets, and shortcuts.
+- Fixed bookmark resize menu wrapping and hover highlighting.
+- Split agent guidance into task-specific references.
+
+## v1.11.0
+
+- Added an adjustable bookmark panel and bottom widget area.
+- Reorganized bookmark and appearance settings.
+
+## v1.10.0
+
+- Added configurable widget refresh and compact bookmark spacing.
+- Improved section movement, folder toggles, and session expiry.
+
+## v1.9.0
+
+- Added section-wide expand/collapse and custom section icons.
+- Improved mobile layouts and bookmark replacement icon retention.
+
+## v1.8.0
+
+- Added widget section widths and icons.
+- Improved section editing, SVG validation, and header actions.
+
+## v1.7.0
+
+- Encrypted widget credentials and added authenticated backup support.
+- Secured extension sync and improved calendar release displays.
+
+## v1.6.0
+
+- Improved search-site settings.
+
+The v1.6.0 branch was merged without updating the `version` file from v1.5.0.
+
+## v1.5.0
+
+- Added browser bookmark sync and delete-all bookmarks.
+- Improved bookmark import and export.
+
+## v1.4.0
+
+- Added collapsible widget sections and folder icon choices.
+- Improved shortcuts, widgets, and bookmark import/export.
+
+## v1.3.0
+
+- Added widget shortcuts and full backup/restore.
+
+## v1.2.0
+
+- Added service widgets, calendar, login, and database editor.
+
+## v1.1.0
+
+- Added mobile layouts and a settings Apply button.
+
+## v1.0.0
+
+- Initial bookmark manager with search, customization, and import/export.
