@@ -328,6 +328,8 @@ dialog button:disabled { opacity: .4; cursor: default; }
   cursor: pointer;
 }
 .context-menu button:hover { background: rgba(255,255,255,.1); }
+.context-menu button:disabled { color: rgba(255,255,255,.35); cursor: default; }
+.context-menu button:disabled:hover { background: transparent; }
 dialog {
   width: min(520px, calc(100vw - 30px));
   max-height: calc(100vh - 40px);

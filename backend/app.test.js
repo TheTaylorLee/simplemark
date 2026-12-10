@@ -434,6 +434,84 @@ test("section icons render uploaded images and preserve legacy symbols", () => {
   assert.equal(disclosure.children[0].attributes.d, "m9 6 6 6-6 6");
 });
 
+test("widget links use configured href and never API option URLs", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const helpersStart = source.indexOf("function referenceURL(");
+  const helpersEnd = source.indexOf("\nfunction renderWidget(", helpersStart);
+  const renderStart = helpersEnd;
+  const renderEnd = source.indexOf("\nfunction widgetDropBefore(", renderStart);
+  assert.ok(helpersStart >= 0 && renderEnd > renderStart);
+  let copied = "";
+  let actions = [];
+  const context = {
+    settings: {}, widgets: [], URL, console,
+    document: {createElement: tag => Object.assign(new Element(), {tag})},
+    navigator: {clipboard: {writeText: async value => { copied = value; }}},
+    window: {open() {}},
+    showWidgetContextMenu: (_event, nextActions) => { actions = nextActions; },
+    alert: message => { throw new Error(message); },
+    loadWidgetData() {}, scheduleWidgetRefresh() {},
+    openWidgetDialog() {}, resizeWidget() {}, invalidateWidgetCache() {}, api() {}, load() {},
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(helpersStart, helpersEnd) + source.slice(renderStart, renderEnd), context);
+
+  const widget = {
+    id: "shortcut", type: "shortcut", name: "Shortcut", width: 1, height: 1,
+    href: "https://destination.example/path", options: {endpoint: "https://private.example/api"},
+  };
+  const card = context.renderWidget(widget);
+  assert.equal(context.widgetServiceURL(widget), widget.href);
+  assert.equal(context.widgetServiceURL({...widget, href: "", options: {endpoint: "https://private.example/api"}}), "");
+  card.oncontextmenu({preventDefault() {}, stopPropagation() {}, clientX: 0, clientY: 0});
+  const copyAction = actions.find(action => action.label === "Copy link");
+  assert.ok(copyAction);
+  assert.equal(copyAction.disabled, false);
+  await copyAction.run();
+  assert.equal(copied, widget.href);
+
+  const endpointOnly = context.renderWidget({
+    ...widget, id: "endpoint-only", href: "", options: {endpoint: "https://private.example/api"},
+  });
+  endpointOnly.oncontextmenu({preventDefault() {}, stopPropagation() {}, clientX: 0, clientY: 0});
+  assert.equal(actions.find(action => action.label === "Copy link").disabled, true);
+});
+
+test("bookmark context menus expose copy link and disable it for folders", () => {
+  const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const start = source.indexOf("function openContext(");
+  const end = source.indexOf("\nasync function openBookmarkSettings(", start);
+  const copyButton = new Element();
+  const resizeButton = new Element();
+  const menu = new Element();
+  menu.querySelector = selector => selector.includes("copy-link") ? copyButton : resizeButton;
+  menu.offsetHeight = 34;
+  const context = {
+    $: () => menu,
+    nodes: [
+      {id: 1, kind: "bookmark", url: "https://destination.example"},
+      {id: 2, kind: "folder"},
+    ],
+    contextNodeId: null, innerWidth: 1024, innerHeight: 768, URL,
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(source.indexOf("function referenceURL("), source.indexOf("\nfunction widgetServiceURL(", source.indexOf("function referenceURL("))) +
+    source.slice(start, end), context);
+
+  const event = id => ({
+    preventDefault() {},
+    currentTarget: {dataset: {id: String(id)}},
+    clientX: 10, clientY: 10,
+  });
+  context.openContext(event(1));
+  assert.equal(copyButton.disabled, false);
+  assert.equal(menu.hidden, false);
+  context.openContext(event(2));
+  assert.equal(copyButton.disabled, true);
+  const template = fs.readFileSync(path.join(__dirname, "templates", "index.html"), "utf8");
+  assert.match(template, /<button[^>]+data-action="copy-link">Copy link<\/button>/);
+});
+
 test("section toggle uses one static icon", () => {
   const template = fs.readFileSync(path.join(__dirname, "templates", "index.html"), "utf8");
   const button = template.match(/<button id="sections-toggle-button"[\s\S]*?<\/button>/)?.[0];

@@ -448,17 +448,57 @@ function renderWidgetSection(section, items) {
   return wrapper;
 }
 
-function widgetServiceURL(widget) {
-  const options = widget.options || {};
-  const rawURL = widget.href || (widget.type === "adguard" ? "http://adguard" : "") ||
-    options.endpoint || options.url || options.base_url || options.src || options.stream || "";
+function referenceURL(rawURL) {
   if (!rawURL) return "";
   try {
-    const url = new URL(rawURL, window.location.href);
-    return url.protocol === "http:" || url.protocol === "https:" ? url.href : "";
+    const url = new URL(String(rawURL).trim());
+    return url.protocol === "http:" || url.protocol === "https:" ? String(rawURL).trim() : "";
   } catch {
     return "";
   }
+}
+
+function widgetServiceURL(widget) {
+  return referenceURL(widget?.href);
+}
+
+async function copyReferenceLink(rawURL) {
+  const url = referenceURL(rawURL);
+  if (!url) throw new Error("No valid HTTP or HTTPS link is configured.");
+  if (navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(url);
+      return;
+    } catch (error) {
+      console.warn("Clipboard API failed; trying the browser fallback.", error);
+    }
+  }
+  const input = document.createElement("textarea");
+  input.value = url;
+  input.setAttribute("readonly", "");
+  input.style.position = "fixed";
+  input.style.opacity = "0";
+  document.body.appendChild(input);
+  input.select();
+  try {
+    if (!document.execCommand?.("copy")) throw new Error("The browser denied clipboard access.");
+  } finally {
+    input.remove();
+  }
+}
+
+function copyLinkAction(rawURL) {
+  return {
+    label: "Copy link",
+    disabled: !referenceURL(rawURL),
+    run: async () => {
+      try {
+        await copyReferenceLink(rawURL);
+      } catch (error) {
+        alert(`Could not copy link: ${error.message}`);
+      }
+    },
+  };
 }
 
 function renderWidget(widget) {
@@ -477,6 +517,7 @@ function renderWidget(widget) {
     event.preventDefault();
     event.stopPropagation();
     showWidgetContextMenu(event, [
+      copyLinkAction(widget.href),
       {label: shortcut ? "Edit shortcut" : "Edit widget", run: () => openWidgetDialog(widget.type, widget)},
       ...(shortcut ? [{label: "Clone shortcut", run: () => openWidgetDialog(
         widget.type, {...widget, side: card.parentElement?.dataset.widgetSide || widget.side}, widget.page, true,
@@ -667,6 +708,7 @@ function showWidgetContextMenu(event, actions) {
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = action.label;
+    button.disabled = Boolean(action.disabled);
     button.onclick = async () => {
       menu.hidden = true;
       await action.run();
@@ -1455,6 +1497,7 @@ function openContext(event) {
   contextNodeId = Number(event.currentTarget.dataset.id);
   const menu = $("#context-menu");
   const node = nodes.find(item => item.id === contextNodeId);
+  menu.querySelector("[data-action='copy-link']").disabled = !referenceURL(node?.url);
   menu.querySelector("[data-action='resize-bookmarks']").hidden = node?.kind !== "bookmark";
   menu.hidden = false;
   menu.style.left = `${Math.min(event.clientX, innerWidth - 160)}px`;
@@ -1509,6 +1552,14 @@ $("#context-menu").addEventListener("click", async event => {
   if (!node) return;
   if (action === "resize-bookmarks") {
     await openBookmarkSettings();
+    return;
+  }
+  if (action === "copy-link") {
+    try {
+      await copyReferenceLink(node.url);
+    } catch (error) {
+      alert(`Could not copy link: ${error.message}`);
+    }
     return;
   }
   if (action === "add-bookmark") openNodeDialog(null, node.kind === "folder" ? node.id : node.parentId, false, "bookmark");
@@ -2323,7 +2374,7 @@ function openWidgetDialog(type, widget = null, page = pendingWidgetPage, clone =
   hrefInput.type = "url";
   hrefInput.required = type === "shortcut";
   hrefInput.placeholder = "https://service.example";
-  hrefInput.value = widget?.href || widgetServiceURL(widget || {type, options: {}});
+  hrefInput.value = widget?.href || "";
   hrefLabel.appendChild(hrefInput);
   formFields.appendChild(hrefLabel);
 
