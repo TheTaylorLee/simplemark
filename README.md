@@ -21,19 +21,3 @@ Simplemark organizes bookmarks and folders in a searchable tree served in a simp
 - Configurable, sortable search providers, backgrounds, colors, and icons.
 <br></br>
 Many more features exist, check out the [Wiki](https://github.com/TheTaylorLee/simplemark/wiki) for install instructions.
-<br></br>
-This project is AI developed. Not all widgets are functional and may require fixing. Contributions that repair widgets are welcome. For the same reason it is not recommended to publish this page to the web.
-
-#### Confirmed functional widgets
-- Adguard
-- Calendar (Agenda view)
-- Dockhand
-- FreshRSS
-- Gluetun
-- qBittorrent
-- Radarr
-- Sonarr
-- Seer
-- Syncthing
-- Tracearr
-- Watchtower
