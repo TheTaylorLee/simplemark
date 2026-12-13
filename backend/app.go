@@ -91,7 +91,7 @@ func defaultState() AppState {
 			"background_opacity": "100", "wallpaper_brightness": "100", "glass_enabled": "true", "glass_blur": "16",
 			"glass_color": "#1f2937", "glass_opacity": "55", "bookmark_text_color": "#ffffff",
 			"folder_text_color": "#ffffff", "default_icon": "", "web_icon": "",
-			"bookmark_spacing": "normal", "bookmark_panel_height": "100",
+			"bookmark_spacing": "normal", "bookmark_panel_height": "100", "bookmark_position": "top",
 			"search_sites": defaultSearchSites,
 			"widget_pages": "0", "widget_icon_style": "colored", "widget_font_size": "15",
 			"widget_refresh_interval": "10",
@@ -1551,6 +1551,10 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Bookmark spacing must be normal or compact"})
 		return
 	}
+	if position, exists := input["bookmark_position"]; exists && position != "top" && position != "bottom" {
+		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Bookmark position must be top or bottom"})
+		return
+	}
 	if height, exists := input["bookmark_panel_height"]; exists {
 		value, err := strconv.Atoi(height)
 		if err != nil || value < 30 || value > 100 {
@@ -1583,7 +1587,7 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 		"background": true, "background_mode": true, "background_color": true,
 		"background_opacity": true, "wallpaper_brightness": true, "glass_enabled": true, "glass_blur": true,
 		"glass_color": true, "glass_opacity": true, "bookmark_text_color": true,
-		"folder_text_color": true, "bookmark_spacing": true, "bookmark_panel_height": true, "default_icon": true, "web_icon": true,
+		"folder_text_color": true, "bookmark_spacing": true, "bookmark_panel_height": true, "bookmark_position": true, "default_icon": true, "web_icon": true,
 		"search_sites": true, "widget_pages": true, "toggle_bookmark_folders": true,
 		"widget_icon_style": true, "widget_font_size": true, "widget_refresh_interval": true,
 	}

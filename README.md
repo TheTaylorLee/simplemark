@@ -13,7 +13,7 @@ Simplemark organizes bookmarks and folders in a searchable tree served in a simp
 ## Features
 
 - Searchable bookmark folder tree, custom icons, favicons, and html import and export.
-- A vertically adjustable Home bookmarks panel with a separate widget areas.
+- A vertically adjustable Home bookmarks panel, positionable above or below the middle widget area.
 - A browser extension for merging or replacing bookmarks.
 - Customizable service widgets with drag-and-drop layouts, resizable cards, themed styling, and multiple dashboard pages.
 - Widget shortcuts (bookmarks) that can be added to widget areas for quick access to frequently used services.
