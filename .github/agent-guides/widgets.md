@@ -17,7 +17,8 @@
   uploads, but use half-sized grid tracks in each dimension and default to
   1x1, with sizes up to 8x6. Their required href supplies the cached favicon
   unless a custom icon is set; a shortcut can optionally display its name beside
-  the icon and can be cloned from its context menu.
+  the icon and can be cloned from its context menu. Alignment defaults to
+  auto (left with text, centered without) and can be set to left, center or right.
 - The empty widget-area context menu can add a widget, section, or shortcut to
   that page and Home placement.
 - Widget sections are non-nested containers stored with widget configurations.
@@ -40,6 +41,9 @@
   Calendar event rows link to release pages using configured href
   base URLs and distinguish Sonarr from Radarr. Calendar requests must keep the
   usual timeout and response-size limits.
+- Weather uses Open-Meteo's location-local date, defaults to a 4×1 card for
+  today, and can show the next two days or a scrollable list of today's hours.
+  Use the weather-specific hourly refresh interval regardless of global settings.
 - Keep documented per-service widget options functional in their adapters, not
   just visible in the editor. This includes Custom API request/mapping modes,
   Home Assistant custom values, themed RSS feed layouts, media playback

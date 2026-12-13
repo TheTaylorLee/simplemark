@@ -624,7 +624,10 @@ function renderWidget(widget) {
     image.src = `/api/widgets/${encodeURIComponent(widget.id)}/icon?v=${encodeURIComponent(widget.customIcon || widget.href)}`;
     image.onerror = () => { image.onerror = null; image.src = settings.default_icon || BUILTIN_ICON_URL; };
     link.appendChild(image);
-    if (widget.options?.show_text === "true") {
+    const showText = widget.options?.show_text === "true";
+    const alignment = widget.options?.alignment;
+    link.style.justifyContent = alignment && alignment !== "auto" ? alignment : (showText ? "left" : "center");
+    if (showText) {
       link.classList.add("shortcut-has-text");
       const text = document.createElement("span");
       text.textContent = widget.name;
@@ -634,39 +637,41 @@ function renderWidget(widget) {
     return card;
   }
 
-  // Calendar widgets intentionally have no icon or header text.
-  const header = document.createElement("header");
-  header.className = "service-widget-header";
-  const icon = document.createElement("span");
-  icon.className = "service-widget-icon";
-  icon.setAttribute("aria-hidden", "true");
-  icon.textContent = widget.name.trim().slice(0, 1).toUpperCase();
-  const serviceIcon = document.createElement("img");
-  serviceIcon.alt = "";
-  const iconURL = `/api/widgets/${encodeURIComponent(widget.id)}/icon?style=${encodeURIComponent(settings.widget_icon_style || "colored")}&v=${encodeURIComponent(widget.customIcon || "global")}`;
-  serviceIcon.src = iconURL;
-  serviceIcon.onload = () => {
-    if (icon.isConnected) icon.replaceChildren(serviceIcon);
-  };
-  for (const [retry, delay] of [[1, 15000], [2, 60000]]) {
-    window.setTimeout(() => {
-      if (serviceIcon.isConnected) serviceIcon.src = `${iconURL}&retry=${retry}`;
-    }, delay);
+  if (widget.type !== "calendar" && widget.type !== "weather") {
+    const header = document.createElement("header");
+    header.className = "service-widget-header";
+    const icon = document.createElement("span");
+    icon.className = "service-widget-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = widget.name.trim().slice(0, 1).toUpperCase();
+    const serviceIcon = document.createElement("img");
+    serviceIcon.alt = "";
+    const iconURL = `/api/widgets/${encodeURIComponent(widget.id)}/icon?style=${encodeURIComponent(settings.widget_icon_style || "colored")}&v=${encodeURIComponent(widget.customIcon || "global")}`;
+    serviceIcon.src = iconURL;
+    serviceIcon.onload = () => {
+      if (icon.isConnected) icon.replaceChildren(serviceIcon);
+    };
+    for (const [retry, delay] of [[1, 15000], [2, 60000]]) {
+      window.setTimeout(() => {
+        if (serviceIcon.isConnected) serviceIcon.src = `${iconURL}&retry=${retry}`;
+      }, delay);
+    }
+    const title = document.createElement("a");
+    title.className = "service-widget-title";
+    title.textContent = widget.name;
+    title.href = serviceURL || "#";
+    if (!serviceURL) title.addEventListener("click", event => event.preventDefault());
+    title.target = "_blank";
+    title.rel = "noopener noreferrer";
+    title.title = widget.name;
+    header.append(icon, title);
+    card.appendChild(header);
   }
-  const title = document.createElement("a");
-  title.className = "service-widget-title";
-  title.textContent = widget.name;
-  title.href = serviceURL || "#";
-  if (!serviceURL) title.addEventListener("click", event => event.preventDefault());
-  title.target = "_blank";
-  title.rel = "noopener noreferrer";
-  title.title = widget.name;
-  header.append(icon, title);
-  if (widget.type !== "calendar") card.appendChild(header);
 
   const data = document.createElement("div");
   data.className = "service-widget-data";
   data.dataset.widgetType = widget.type;
+  if (widget.type === "weather") data.dataset.weatherIconTheme = widget.options?.icon_theme || "Color";
   data.textContent = "Loading…";
   card.appendChild(data);
   loadWidgetData(widget, data);
@@ -775,6 +780,8 @@ const widgetCacheGeneration = new Map();
 const widgetDataTargets = new Map();
 const widgetRefreshTimers = new Map();
 const widgetFocusRefreshes = new Set();
+const weatherRequestTimes = new Map();
+const WEATHER_REFRESH_INTERVAL = 60 * 60 * 1000;
 function widgetCacheKey(widget) {
   return JSON.stringify({
     id: widget.id,
@@ -788,6 +795,7 @@ function invalidateWidgetCache(widget) {
   if (!widget) return;
   if (widget.id) {
     widgetDataCache.delete(widgetCacheKey(widget));
+    weatherRequestTimes.delete(widgetCacheKey(widget));
     widgetDataTargets.delete(widget.id);
     widgetCacheGeneration.set(widget.id, (widgetCacheGeneration.get(widget.id) || 0) + 1);
     const timer = widgetRefreshTimers.get(widget.id);
@@ -801,7 +809,8 @@ function invalidateWidgetCache(widget) {
     }
   }
 }
-function widgetRefreshInterval() {
+function widgetRefreshInterval(widget) {
+  if (widget?.type === "weather") return WEATHER_REFRESH_INTERVAL;
   const seconds = Number(settings.widget_refresh_interval ?? "10");
   if (!Number.isInteger(seconds) || seconds < 1 || seconds > 3600) {
     console.error("Invalid widget refresh interval; using 10 seconds.");
@@ -814,7 +823,7 @@ function widgetTabFocused() {
 }
 function scheduleWidgetRefresh(widget, target) {
   const existing = widgetRefreshTimers.get(widget.id);
-  const interval = widgetRefreshInterval();
+  const interval = widgetRefreshInterval(widget);
   if (existing && existing.interval === interval) {
     existing.widget = widget;
     existing.target = target;
@@ -831,7 +840,10 @@ function scheduleWidgetRefresh(widget, target) {
     }
     if (widgetTabFocused()) await loadWidgetData(timer.widget, timer.target, true);
     if (widgetRefreshTimers.get(widget.id) === timer) {
-      timer.timeout = window.setTimeout(refresh, timer.interval);
+      const lastRequest = timer.widget.type === "weather" && weatherRequestTimes.get(widgetCacheKey(timer.widget));
+      const delay = lastRequest && widgetTabFocused()
+        ? Math.max(1000, timer.interval - (Date.now() - lastRequest)) : timer.interval;
+      timer.timeout = window.setTimeout(refresh, delay);
     }
   };
   timer.timeout = window.setTimeout(refresh, timer.interval);
@@ -853,15 +865,21 @@ async function loadWidgetData(widget, target, force = false) {
   const cached = widgetDataCache.get(cacheKey);
   if (cached) {
     if (previous?.target !== target || previous.cacheKey !== cacheKey) renderWidgetValues(target, cached.data);
-    if (!force && Date.now() - cached.time < widgetRefreshInterval()) return;
+    if (widget.type !== "weather" && !force && Date.now() - cached.time < widgetRefreshInterval(widget)) return;
   }
   if (!widgetTabFocused()) return;
+  const weather = widget.type === "weather";
+  if (weather) {
+    const lastRequest = weatherRequestTimes.get(cacheKey);
+    if (lastRequest !== undefined && Date.now() - lastRequest < WEATHER_REFRESH_INTERVAL) return;
+    weatherRequestTimes.set(cacheKey, Date.now());
+  }
   const generation = (widgetCacheGeneration.get(widget.id) || 0) + 1;
   widgetCacheGeneration.set(widget.id, generation);
   try {
     const data = await api(`/api/widgets/${encodeURIComponent(widget.id)}/data`);
     if (generation !== (widgetCacheGeneration.get(widget.id) || 0)) return;
-    if (!widgetTabFocused()) {
+    if (!weather && !widgetTabFocused()) {
       if (cached) cached.time = 0;
       return;
     }
@@ -878,15 +896,16 @@ async function loadWidgetData(widget, target, force = false) {
   } catch (error) {
     const current = widgetDataTargets.get(widget.id);
     if (generation !== (widgetCacheGeneration.get(widget.id) || 0)) return;
-    if (!widgetTabFocused()) {
+    if (!weather && !widgetTabFocused()) {
       if (cached) cached.time = 0;
       return;
     }
     if (current?.cacheKey !== cacheKey || !current.target.isConnected) return;
-    if (!cached) current.target.replaceChildren();
+    if (weather && !cached) widgetDataCache.set(cacheKey, {time: Date.now(), data: {error: error.message}});
+    if (!cached || cached.data.error) current.target.replaceChildren();
     else current.target.querySelector(".widget-refresh-error")?.remove();
     const message = document.createElement("p");
-    message.className = cached ? "widget-error widget-refresh-error" : "widget-error";
+    message.className = cached && !cached.data.error ? "widget-error widget-refresh-error" : "widget-error";
     message.textContent = error.message || "Unable to load widget data.";
     current.target.appendChild(message);
   }
@@ -928,6 +947,7 @@ function fitStreamWidgetHeight(card, data) {
 }
 
 function renderWidgetValues(target, data) {
+  const weatherScroll = target.dataset.widgetType === "weather" ? target.querySelector(".weather-hours")?.scrollTop : 0;
   target.replaceChildren();
   if (target.dataset.widgetType === "tracearr") fitStreamWidgetHeight(target.closest(".service-widget"), data);
   target.closest(".service-widget")?.classList.toggle("widget-expanded-stream", data.layout === "expanded-stream");
@@ -941,6 +961,10 @@ function renderWidgetValues(target, data) {
   }
   if (target.dataset.widgetType === "calendar") {
     renderCalendarWidget(target, data);
+    return;
+  }
+  if (target.dataset.widgetType === "weather" && data.weather) {
+    renderWeatherWidget(target, data.weather, weatherScroll);
     return;
   }
   if (data.embedUrl && target.dataset.widgetType === "mjpeg") {
@@ -1109,6 +1133,114 @@ function widgetAdditionalColor(color) {
   return "var(--secondary-text)";
 }
 
+const WEATHER_CLOUD_PATH = "M5 16a3 3 0 0 1-.5-6A5 5 0 0 1 14 9a3.5 3.5 0 1 1 2 7Z";
+const WEATHER_ICON_PATHS = {
+  sun: "M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5",
+  moon: "M21 14.5A9 9 0 0 1 9.5 3 9 9 0 1 0 21 14.5Z",
+  partly: WEATHER_CLOUD_PATH + " M14 5a3 3 0 0 1 5 3M17 2v1m4 1-1 1m2 3h-1",
+  cloud: WEATHER_CLOUD_PATH,
+  fog: WEATHER_CLOUD_PATH + " M4 19h16M7 22h10",
+  rain: WEATHER_CLOUD_PATH + " M7 19l-1 2m6-2-1 2m6-2-1 2",
+  snow: "M12 3v18M4 7.5l16 9m0-9-16 9M9 5l3 3 3-3M9 19l3-3 3 3M4 11l4-1-1-4m13 7-4 1 1 4M4 13l4 1-1 4m13-7-4-1 1-4",
+  storm: WEATHER_CLOUD_PATH + " M13 16l-3 4h4l-2 3",
+};
+
+function weatherCondition(code, isDay) {
+  if (code === 0) return isDay === 0 ? ["☾", "Clear", "moon"] : ["☀️", "Sunny", "sun"];
+  if (code === 1 || code === 2) return isDay === 0 ? ["☁️", "Partly cloudy", "cloud"] : ["🌤️", "Partly cloudy", "partly"];
+  if (code === 3) return ["☁️", "Cloudy", "cloud"];
+  if (code === 45 || code === 48) return ["🌫️", "Fog", "fog"];
+  if ([51, 53, 55].includes(code)) return ["🌦️", "Drizzle", "rain"];
+  if ([56, 57, 66, 67].includes(code)) return ["🌧️", "Freezing rain", "rain"];
+  if ([61, 63, 65, 80, 81, 82].includes(code)) return ["🌧️", "Rain", "rain"];
+  if ([71, 73, 75, 77, 85, 86].includes(code)) return ["❄️", "Snow", "snow"];
+  if ([95, 96, 99].includes(code)) return ["⛈️", "Thunderstorms", "storm"];
+  return ["", "Unavailable"];
+}
+
+function weatherIcon([emoji, condition, shape], theme) {
+  const symbol = document.createElement("span");
+  symbol.className = "weather-symbol";
+  const pathData = WEATHER_ICON_PATHS[shape];
+  if (pathData && (theme === "Light" || theme === "Dark")) {
+    const namespace = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(namespace, "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(namespace, "path");
+    path.setAttribute("d", pathData);
+    svg.appendChild(path);
+    symbol.appendChild(svg);
+  } else {
+    symbol.textContent = emoji || "—";
+  }
+  return symbol;
+}
+
+function renderWeatherWidget(target, forecast, scrollTop = 0) {
+  const text = (value, className) => {
+    const span = document.createElement("span");
+    span.textContent = value;
+    if (className) span.className = className;
+    return span;
+  };
+  const temperature = value => value == null ? "—" : `${Math.round(value)}${forecast.unit}`;
+  const chance = value => {
+    const label = value == null ? "—" : `${value}%`;
+    const result = text(`☂ ${label}`, "weather-chance");
+    result.setAttribute("aria-label", `Precipitation chance ${label}`);
+    result.title = "Precipitation chance";
+    return result;
+  };
+  const summary = document.createElement("div");
+  summary.className = "weather-summary";
+  const weekday = new Intl.DateTimeFormat(undefined, {weekday: "short", timeZone: "UTC"});
+  for (const day of forecast.days) {
+    const condition = weatherCondition(day.code);
+    const card = document.createElement("div");
+    card.className = "weather-day";
+    const dayHeading = document.createElement("div");
+    dayHeading.className = "weather-day-heading";
+    const dayLabel = text(weekday.format(new Date(day.date)), "weather-day-label");
+    const symbol = weatherIcon(condition, target.dataset.weatherIconTheme);
+    symbol.setAttribute("role", "img");
+    symbol.setAttribute("aria-label", condition[1]);
+    symbol.title = condition[1];
+    dayHeading.append(dayLabel, symbol);
+    const highLow = text(`↑${temperature(day.high)} ↓${temperature(day.low)}`, "weather-temperatures");
+    highLow.setAttribute("aria-label", `High ${temperature(day.high)}, low ${temperature(day.low)}`);
+    card.append(dayHeading, highLow, chance(day.chance));
+    summary.appendChild(card);
+  }
+  target.classList.toggle("weather-has-hours", Boolean(forecast.hours?.length));
+  target.appendChild(summary);
+  if (!forecast.hours?.length) return;
+
+  const list = document.createElement("div");
+  list.className = "weather-hours";
+  list.tabIndex = 0;
+  list.setAttribute("role", "region");
+  list.setAttribute("aria-label", "Today's hourly forecast");
+  for (const hour of forecast.hours) {
+    const condition = weatherCondition(hour.code, hour.isDay);
+    const row = document.createElement("div");
+    row.className = "calendar-event-item";
+    const sky = document.createElement("span");
+    sky.className = "calendar-event-title weather-hour-condition";
+    sky.title = condition[1];
+    const symbol = weatherIcon(condition, target.dataset.weatherIconTheme);
+    symbol.setAttribute("aria-hidden", "true");
+    sky.append(symbol, text(condition[1]));
+    const [hours, minutes] = hour.time.split(":");
+    const hourOfDay = Number(hours);
+    const time = `${hourOfDay % 12 || 12}:${minutes} ${hourOfDay < 12 ? "AM" : "PM"}`;
+    row.append(text(time, "calendar-event-date"), sky, text(temperature(hour.temperature)), chance(hour.chance));
+    list.appendChild(row);
+  }
+  target.appendChild(list);
+  list.scrollTop = scrollTop;
+}
+
 function calendarEventDate(value) {
   const datePart = String(value || "").split("T", 1)[0].replaceAll("-", "");
   if (!/^\d{8}$/.test(datePart)) return null;
@@ -1189,12 +1321,6 @@ function renderCalendarWidget(target, data) {
     return date.toLocaleDateString(undefined, {month: "short", day: "numeric", timeZone: "UTC"});
   };
   if (data.calendarView === "agenda") {
-    const header = document.createElement("div");
-    header.className = "calendar-header";
-    const title = document.createElement("strong");
-    title.textContent = "Agenda";
-    header.appendChild(title);
-    target.appendChild(header);
     if (message) {
       const status = document.createElement("p");
       status.className = "calendar-message";
@@ -1237,8 +1363,6 @@ function renderCalendarWidget(target, data) {
     target.dataset.displayedMonth = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
     renderCalendarWidget(target, data);
   };
-  const title = document.createElement("strong");
-  title.textContent = monthName;
   const next = document.createElement("button");
   next.type = "button";
   next.textContent = "›";
@@ -1248,11 +1372,13 @@ function renderCalendarWidget(target, data) {
     target.dataset.displayedMonth = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
     renderCalendarWidget(target, data);
   };
-  header.append(previous, title, next);
+  header.append(previous, next);
   target.appendChild(header);
 
   const grid = document.createElement("div");
   grid.className = "calendar-grid";
+  grid.setAttribute("role", "group");
+  grid.setAttribute("aria-label", monthName);
   const dayNames = weekStart === 0
     ? ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
     : ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -1271,7 +1397,8 @@ function renderCalendarWidget(target, data) {
     day.className = "calendar-day";
     if (date.getMonth() !== month - 1) day.classList.add("outside-month");
     if (key === todayKey) day.classList.add("today");
-    day.textContent = String(date.getDate());
+    day.textContent = date.getDate() === 1 && date.getMonth() === month - 1
+      ? date.toLocaleDateString(undefined, {month: "short", day: "numeric"}) : String(date.getDate());
     const titles = eventDates.get(key) || [];
     if (titles.length) {
       day.classList.add("has-events");
@@ -2482,9 +2609,9 @@ function openWidgetDialog(type, widget = null, page = pendingWidgetPage, clone =
     });
     iconSection.appendChild(removeLabel);
   }
-  if (type !== "calendar") formFields.appendChild(iconSection);
+  if (type !== "calendar" && type !== "weather") formFields.appendChild(iconSection);
 
-  if (type === "calendar") {
+  if (type === "calendar" || type === "weather") {
     const help = document.createElement("p");
     help.className = "settings-help";
     help.textContent = definition.fieldHelp;
@@ -2535,7 +2662,7 @@ function openWidgetDialog(type, widget = null, page = pendingWidgetPage, clone =
     formFields.appendChild(saved);
   }
 
-  if (!["calendar", "feed", "iframe", "mjpeg", "shortcut"].includes(type)) {
+  if (!["calendar", "feed", "iframe", "mjpeg", "shortcut", "weather"].includes(type)) {
     const section = document.createElement("section");
     section.className = "widget-metrics-section";
     if (type === "customapi") section.dataset.customapiMappings = "true";

@@ -1,11 +1,16 @@
 # Changelog
 
-## v1.13.0 (unreleased)
+## v1.14.0
+- Added spacing around settings separators and background controls, and kept the action buttons clear of scrolling content.
+- Added an Open-Meteo weather widget with optional three-day and hourly forecasts and three icon themes.
+- Added shortcut alignment options. Auto centers icons and left-aligns shortcuts with text.
+
+## v1.13.0
 
 - Added a Bookmarks setting to place bookmarks above or below the middle widget area.
 - Added section and shortcut creation to widget-area context menus.
 
-## v1.12.0 (unreleased)
+## v1.12.0
 
 - Added copy-link actions for bookmarks, widgets, and shortcuts.
 - Fixed bookmark resize menu wrapping and hover highlighting.

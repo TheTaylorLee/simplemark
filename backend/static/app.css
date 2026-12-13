@@ -347,7 +347,19 @@ dialog {
   scrollbar-color: var(--scrollbar) transparent;
   box-shadow: 0 20px 70px rgba(0,0,0,.45);
 }
-.settings-dialog { width: min(620px, calc(100vw - 30px)); }
+.settings-dialog {
+  width: min(620px, calc(100vw - 30px));
+  padding: 16px;
+}
+.settings-dialog[open] {
+  display: flex;
+  max-height: calc(100dvh - 40px);
+}
+.settings-dialog form {
+  width: 100%;
+  min-width: 0;
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
 dialog::backdrop { background: rgba(0,0,0,.38); }
 dialog form { display: grid; gap: 12px; }
 dialog [hidden] { display: none !important; }
@@ -468,10 +480,23 @@ dialog input[type="range"] { padding: 0; }
 }
 .password-peek:hover, .password-peek:focus-visible { background: rgba(255,255,255,.14); }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-.sticky-actions { position: sticky; bottom: 0; padding: 10px 0; background: rgba(29,35,44,.96); }
-.settings-tabs { display: flex; flex-wrap: wrap; gap: 8px; border-bottom: 1px solid rgba(255,255,255,.14); }
+.settings-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 4px 12px;
+  border-bottom: 1px solid rgba(255,255,255,.14);
+}
 .settings-tabs button[aria-selected="true"] { background: rgba(255,255,255,.18); }
-.settings-panel { display: grid; gap: 12px; }
+.settings-panel {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  overflow-y: auto;
+  padding: 4px;
+}
+.settings-dialog .dialog-actions { padding: 4px; }
+#background-image-settings { display: grid; gap: 8px; }
 .settings-panel section > button { justify-self: start; }
 .settings-panel[hidden] { display: none; }
 .settings-help { margin: 0; color: rgba(255,255,255,.75); }
@@ -630,7 +655,7 @@ dialog button.danger-button:hover { background: rgba(153,27,27,.65); }
 .shortcut.widget-height-5 { grid-row: span 5; height: 287px; }
 .shortcut.widget-height-6 { grid-row: span 6; height: 346px; }
 .service-widget.shortcut { padding: 4px; border-radius: 8px; }
-.shortcut-link { display: flex; align-items: center; justify-content: flex-start; gap: 6px; width: 100%; height: 100%; min-width: 0; overflow: hidden; color: var(--secondary-text); text-decoration: none; }
+.shortcut-link { display: flex; align-items: center; gap: 6px; width: 100%; height: 100%; min-width: 0; overflow: hidden; color: var(--secondary-text); text-decoration: none; }
 .shortcut-link img { flex: 0 0 26px; width: 26px; max-width: 100%; height: 26px; object-fit: contain; }
 .shortcut-link.shortcut-has-text img { flex-basis: min(26px, 40%); width: min(26px, 40%); }
 .shortcut-link span { min-width: 0; overflow: hidden; font-size: calc(var(--widget-font-size) * .93); line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
@@ -726,7 +751,7 @@ dialog button.danger-button:hover { background: rgba(153,27,27,.65); }
 .service-widget-frame { width: 100%; min-height: 90px; border: 0; border-radius: 7px; background: rgba(0,0,0,.12); }
 .service-widget-image { display: block; width: 100%; height: 100%; min-height: 90px; object-fit: contain; border-radius: 7px; }
 .service-widget-data[data-widget-type="calendar"] { display: block; max-height: 100%; margin-top: 0; overflow: auto; }
-.calendar-header { display: grid; grid-template-columns: 32px 1fr 32px; align-items: center; margin: -4px 0 7px; text-align: center; }
+.calendar-header { display: grid; grid-template-columns: repeat(2, 32px); justify-content: space-between; align-items: center; margin: -4px 0 7px; }
 .calendar-header button { border: 0; border-radius: 6px; color: var(--primary-text); background: transparent; font-size: 22px; cursor: pointer; }
 .calendar-header button:hover, .calendar-day:hover { background: rgba(255,255,255,.14); }
 .calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0,1fr)); gap: 2px; }
@@ -970,4 +995,69 @@ dialog button.danger-button:hover { background: rgba(153,27,27,.65); }
 
 body.widget-dragging .widget-area:not([hidden]) > div > .widget-column:empty {
   min-height: 51px;
+}
+
+.service-widget-data[data-widget-type="weather"] {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  margin-top: 0;
+}
+.service-widget-data.weather-has-hours { justify-content: flex-start; }
+.weather-summary { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; }
+.weather-day {
+  display: grid;
+  min-width: 0;
+  justify-items: center;
+  padding: 0 2px;
+  font-size: max(14px, var(--widget-font-size));
+  line-height: 1.15;
+}
+.weather-day + .weather-day { border-inline-start: 1px solid color-mix(in srgb, var(--secondary-text) 20%, transparent); }
+.weather-day-label { color: var(--primary-text); font-weight: 600; }
+.weather-day-heading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  max-width: 100%;
+  min-width: 0;
+}
+.weather-symbol { flex: none; font-size: .9em; line-height: 1; }
+.weather-symbol svg {
+  display: block;
+  width: 1em;
+  height: 1em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+[data-weather-icon-theme="Light"] .weather-symbol { color: #fff; }
+[data-weather-icon-theme="Dark"] .weather-symbol { color: #181818; }
+.weather-hour-condition { display: flex; align-items: center; gap: 4px; }
+
+.weather-temperatures {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.weather-temperatures { font-weight: 600; font-variant-numeric: tabular-nums; }
+.weather-chance { white-space: nowrap; }
+.weather-hours {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.weather-hours::-webkit-scrollbar { display: none; }
+.weather-hours .calendar-event-item { font-size: max(13px, calc(var(--widget-font-size) * .93)); }
+.weather-hours .calendar-event-item + .calendar-event-item { margin-top: 3px; }
+
+@container (max-width: 250px) {
+  .weather-temperatures { font-size: max(12px, .9em); }
 }
