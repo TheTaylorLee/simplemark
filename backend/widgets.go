@@ -85,18 +85,19 @@ type WidgetConfig struct {
 }
 
 type WidgetData struct {
-	Fields         []WidgetValue `json:"fields"`
-	Items          []WidgetValue `json:"items,omitempty"`
-	EmbedURL       string        `json:"embedUrl,omitempty"`
-	Message        string        `json:"message,omitempty"`
-	Error          string        `json:"error,omitempty"`
-	Layout         string        `json:"layout,omitempty"`
-	CalendarView   string        `json:"calendarView,omitempty"`
-	FirstDayInWeek string        `json:"firstDayInWeek,omitempty"`
-	MaxEvents      int           `json:"maxEvents,omitempty"`
-	ShowTime       bool          `json:"showTime,omitempty"`
-	Timezone       string        `json:"timezone,omitempty"`
-	MediaControl   bool          `json:"mediaControl,omitempty"`
+	Weather        *weatherForecast `json:"weather,omitempty"`
+	Fields         []WidgetValue    `json:"fields"`
+	Items          []WidgetValue    `json:"items,omitempty"`
+	EmbedURL       string           `json:"embedUrl,omitempty"`
+	Message        string           `json:"message,omitempty"`
+	Error          string           `json:"error,omitempty"`
+	Layout         string           `json:"layout,omitempty"`
+	CalendarView   string           `json:"calendarView,omitempty"`
+	FirstDayInWeek string           `json:"firstDayInWeek,omitempty"`
+	MaxEvents      int              `json:"maxEvents,omitempty"`
+	ShowTime       bool             `json:"showTime,omitempty"`
+	Timezone       string           `json:"timezone,omitempty"`
+	MediaControl   bool             `json:"mediaControl,omitempty"`
 }
 
 type WidgetValue struct {
@@ -135,7 +136,7 @@ var widgetTypeNames = []widgetTypeName{
 	{"authentik", "Authentik", "Security"}, {"autobrr", "Autobrr", "Media"}, {"azuredevops", "Azure DevOps", "Development"},
 	{"backrest", "Backrest", "System"}, {"bazarr", "Bazarr", "Media"}, {"booklore", "Booklore", "Media"},
 	{"bookorbit", "BookOrbit", "Media"}, {"caddy", "Caddy", "Network"},
-	{"calendar", "Calendar", "General"}, {"calibre-web", "Calibre-Web", "Media"}, {"changedetectionio", "ChangeDetection.io", "System"},
+	{"calendar", "Calendar", "General"}, {"weather", "Weather", "General"}, {"calibre-web", "Calibre-Web", "Media"}, {"changedetectionio", "ChangeDetection.io", "System"},
 	{"channelsdvrserver", "Channels DVR Server", "Media"}, {"cloudflared", "Cloudflared", "Network"},
 	{"coin-market-cap", "Coin Market Cap", "Finance"}, {"crowdsec", "CrowdSec", "Security"}, {"customapi", "Custom API", "General"},
 	{"deluge", "Deluge", "Downloads"}, {"develancacheui", "DeveLanCacheUI", "Network"}, {"diskstation", "DiskStation", "Storage"},
@@ -531,7 +532,7 @@ var basicAuthWidgetTypes = map[string]bool{
 
 var unauthenticatedWidgetTypes = map[string]bool{
 	"calendar": true, "feed": true, "gamedig": true, "iframe": true,
-	"mjpeg": true, "stocks": true,
+	"mjpeg": true, "stocks": true, "weather": true,
 }
 
 func widgetUsesBasicAuth(widgetType string) bool {
@@ -1285,7 +1286,7 @@ func widgetSourceOptionName(widgetType string) string {
 		return "src"
 	case "mjpeg":
 		return "stream"
-	case "azuredevops", "cloudflared", "coin-market-cap", "jdownloader", "nextdns", "shortcut", "stocks", "tailscale":
+	case "azuredevops", "cloudflared", "coin-market-cap", "jdownloader", "nextdns", "shortcut", "stocks", "tailscale", "weather":
 		return ""
 	default:
 		return "endpoint"
@@ -1648,6 +1649,10 @@ func validateWidgetConfig(widget WidgetConfig) error {
 	if widget.Type == "customapi" && widget.Options["display"] == "dynamic-list" &&
 		(strings.TrimSpace(widget.Options["name_path"]) == "" || strings.TrimSpace(widget.Options["label_path"]) == "") {
 		return errors.New("Dynamic-list display requires name and value JSON paths")
+	}
+	if widget.Type == "weather" {
+		_, err := weatherOptionsFromWidget(widget)
+		return err
 	}
 	return nil
 }

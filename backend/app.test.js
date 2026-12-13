@@ -302,6 +302,32 @@ test("widget refresh keeps its deadline across rerenders and displays data after
   assert.equal(latest.children[0], marker);
 });
 
+test("weather requests are limited to hourly intervals even after a failed refresh", async () => {
+  const {context, requests, timers, events, advance} = widgetLoadingContext();
+  const widget = {id: "weather", type: "weather"};
+  const target = Object.assign(new Element(), {isConnected: true});
+  context.settings.widget_refresh_interval = "1";
+  const initial = context.loadWidgetData(widget, target);
+  context.scheduleWidgetRefresh(widget, target);
+  assert.equal(timers.values().next().value.delay, 3600000);
+
+  requests[0].reject(new Error("Offline"));
+  await initial;
+  advance(3599999);
+  events.focus();
+  await context.loadWidgetData(widget, target, true);
+  assert.equal(requests.length, 1);
+
+  advance(1);
+  const [id, timer] = timers.entries().next().value;
+  timers.delete(id);
+  const refresh = timer.callback();
+  assert.equal(requests.length, 2);
+  requests[1].resolve({value: "forecast"});
+  await refresh;
+  assert.equal(target.textContent, "forecast");
+});
+
 test("widget refresh pauses while unfocused and refreshes stale data on focus", async () => {
   const {context, requests, timers, events, advance} = widgetLoadingContext();
   const widget = context.widgets[0];
@@ -1146,6 +1172,54 @@ function renderers() {
   return context;
 }
 
+test("weather shows an abbreviated weekday and condition icon on the same line", () => {
+  const {renderWeatherWidget} = renderers();
+  const target = new Element();
+  const dates = ["2026-12-13", "2026-12-14", "2026-12-15"];
+  renderWeatherWidget(target, {unit: "°C", days: dates.map(date => ({date, high: 7, low: 2, chance: 0, code: 0}))});
+  const weekday = new Intl.DateTimeFormat(undefined, {weekday: "short", timeZone: "UTC"});
+  assert.deepEqual(target.children[0].children.map(day => day.children[0].children[0].textContent),
+    dates.map(date => weekday.format(new Date(date))));
+  for (const day of target.children[0].children) {
+    const [heading, temperatures] = day.children;
+    assert.equal(day.children.length, 3);
+    assert.equal(heading.children[1].textContent, "☀️");
+    assert.equal(temperatures.className, "weather-temperatures");
+  }
+});
+
+test("weather uses the chosen icon theme in daily and hourly forecasts", () => {
+  const {renderWeatherWidget} = renderers();
+  const forecast = {
+    unit: "°C",
+    days: [{date: "2026-12-13", code: 0}],
+    hours: [{time: "12:00", code: 0, isDay: 1}],
+  };
+  for (const theme of ["Color", "Light", "Dark"]) {
+    const target = new Element();
+    target.dataset.weatherIconTheme = theme;
+    renderWeatherWidget(target, forecast);
+    const dailyIcon = target.children[0].children[0].children[0].children[1];
+    const hourlyIcon = target.children[1].children[0].children[1].children[0];
+    for (const icon of [dailyIcon, hourlyIcon]) {
+      if (theme === "Color") {
+        assert.equal(icon.textContent, "☀️");
+      } else {
+        assert.equal(icon.children[0].children.length, 1);
+      }
+    }
+  }
+});
+
+test("weather displays hourly forecast times with AM and PM", () => {
+  const {renderWeatherWidget} = renderers();
+  const target = new Element();
+  const hours = ["00:00", "09:00", "12:00", "13:00"].map(time => ({time}));
+  renderWeatherWidget(target, {unit: "°C", days: [{date: "2026-12-13"}], hours});
+  assert.deepEqual(target.children[1].children.map(row => row.children[0].textContent),
+    ["12:00 AM", "9:00 AM", "12:00 PM", "1:00 PM"]);
+});
+
 test("calendar shows only today's time in both views and keeps dates when no time is shown", () => {
   const { renderCalendarWidget } = renderers();
   const todayTime = "2026-12-05T13:15:00Z";
@@ -1168,6 +1242,11 @@ test("calendar shows only today's time in both views and keeps dates when no tim
     const target = new Element();
     target.dataset.displayedMonth = "2026-12";
     renderCalendarWidget(target, {items, calendarView, showTime: true, timezone: "Pacific/Kiritimati"});
+    if (calendarView === "agenda") {
+      assert.equal(target.children.length, 1);
+    } else {
+      assert.deepEqual(target.children[0].children.map(button => button.textContent), ["‹", "›"]);
+    }
     const rows = target.children.at(-1).children;
     assert.deepEqual(rows.map(row => row.children[0].textContent), [expectedTime, todayDate, todayDate, tomorrowDate]);
     const withoutTime = new Element();

@@ -1,6 +1,7 @@
 # Changelog
 
 ## v1.14.0
+- Added an Open-Meteo weather widget with optional three-day and hourly forecasts and three icon themes.
 - Added shortcut alignment options. Auto centers icons and left-aligns shortcuts with text.
 
 ## v1.13.0

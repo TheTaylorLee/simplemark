@@ -41,6 +41,9 @@
   Calendar event rows link to release pages using configured href
   base URLs and distinguish Sonarr from Radarr. Calendar requests must keep the
   usual timeout and response-size limits.
+- Weather uses Open-Meteo's location-local date, defaults to a 4×1 card for
+  today, and can show the next two days or a scrollable list of today's hours.
+  Use the weather-specific hourly refresh interval regardless of global settings.
 - Keep documented per-service widget options functional in their adapters, not
   just visible in the editor. This includes Custom API request/mapping modes,
   Home Assistant custom values, themed RSS feed layouts, media playback
