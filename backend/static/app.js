@@ -624,7 +624,10 @@ function renderWidget(widget) {
     image.src = `/api/widgets/${encodeURIComponent(widget.id)}/icon?v=${encodeURIComponent(widget.customIcon || widget.href)}`;
     image.onerror = () => { image.onerror = null; image.src = settings.default_icon || BUILTIN_ICON_URL; };
     link.appendChild(image);
-    if (widget.options?.show_text === "true") {
+    const showText = widget.options?.show_text === "true";
+    const alignment = widget.options?.alignment;
+    link.style.justifyContent = alignment && alignment !== "auto" ? alignment : (showText ? "left" : "center");
+    if (showText) {
       link.classList.add("shortcut-has-text");
       const text = document.createElement("span");
       text.textContent = widget.name;

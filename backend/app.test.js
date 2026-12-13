@@ -549,6 +549,13 @@ test("widget links use configured href and never API option URLs", async () => {
     href: "https://destination.example/path", options: {endpoint: "https://private.example/api"},
   };
   const card = context.renderWidget(widget);
+  for (const show_text of ["false", "true"]) {
+    for (const alignment of [undefined, "auto", "left", "center", "right"]) {
+      const shortcut = context.renderWidget({...widget, options: {show_text, alignment}});
+      const expected = [undefined, "auto"].includes(alignment) ? (show_text === "true" ? "left" : "center") : alignment;
+      assert.equal(shortcut.children[0].style.justifyContent, expected);
+    }
+  }
   assert.equal(context.widgetServiceURL(widget), widget.href);
   assert.equal(context.widgetServiceURL({...widget, href: "", options: {endpoint: "https://private.example/api"}}), "");
   card.oncontextmenu({preventDefault() {}, stopPropagation() {}, clientX: 0, clientY: 0});

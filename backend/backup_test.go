@@ -66,7 +66,10 @@ func TestBackupRoundTripRestoresSourceAuthentication(t *testing.T) {
 		state.Settings["bookmark_spacing"] = "compact"
 		state.Settings["bookmark_position"] = "bottom"
 		state.Settings["widget_refresh_interval"] = "30"
-		return saveWidgetConfigs(state, []WidgetConfig{{ID: "test", Type: "customapi", Options: map[string]string{"api_key": "service-secret"}}})
+		return saveWidgetConfigs(state, []WidgetConfig{
+			{ID: "test", Type: "customapi", Options: map[string]string{"api_key": "service-secret"}},
+			{ID: "shortcut", Type: "shortcut", Name: "Example", Href: "https://example.com", Options: map[string]string{"alignment": "right"}},
+		})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -157,8 +160,11 @@ func TestBackupRoundTripRestoresSourceAuthentication(t *testing.T) {
 	}
 	loginTestCredentials(t, "source-login", "source-password")
 	widgets, err := widgetConfigs(appStore.Snapshot())
-	if err != nil || len(widgets) != 1 || widgets[0].Options["api_key"] != "service-secret" {
+	if err != nil || len(widgets) != 2 || widgets[0].Options["api_key"] != "service-secret" {
 		t.Fatalf("restored credentials could not be decrypted: %v", err)
+	}
+	if widgets[1].Options["alignment"] != "right" {
+		t.Fatal("shortcut alignment was not restored")
 	}
 	if state.Nodes[1].Name != "Source" || len(state.Nodes) != 1 || state.Settings["future_setting"] != "future value" || strings.Contains(state.Settings["widget_configs"], "service-secret") {
 		t.Fatalf("data not restored: %+v", state)

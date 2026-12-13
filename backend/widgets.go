@@ -514,7 +514,10 @@ var widgetDefinitionByType = func() map[string]WidgetDefinition {
 	definitions["homeassistant"] = homeAssistant
 	definitions["shortcut"] = WidgetDefinition{
 		Type: "shortcut", Name: "Shortcut", Category: "General",
-		Options: []WidgetOption{{Name: "show_text", Label: "Show text next to icon", Type: "checkbox"}},
+		Options: []WidgetOption{
+			{Name: "show_text", Label: "Show text next to icon", Type: "checkbox"},
+			{Name: "alignment", Label: "Alignment", Type: "select", Default: "auto", Choices: []string{"auto", "left", "center", "right"}},
+		},
 	}
 	return definitions
 }()

@@ -25,6 +25,17 @@ func TestShortcutValidation(t *testing.T) {
 		}
 	}
 	shortcut.Href = "https://example.com"
+	for _, alignment := range []string{"auto", "left", "center", "right"} {
+		shortcut.Options["alignment"] = alignment
+		if err := validateWidgetConfig(shortcut); err != nil {
+			t.Errorf("alignment %q: %v", alignment, err)
+		}
+	}
+	shortcut.Options["alignment"] = "top"
+	if err := validateWidgetConfig(shortcut); err == nil {
+		t.Fatal("accepted invalid alignment")
+	}
+	delete(shortcut.Options, "alignment")
 	shortcut.Options["show_text"] = "yes"
 	if err := validateWidgetConfig(shortcut); err == nil {
 		t.Fatal("accepted invalid show_text value")
@@ -171,7 +182,7 @@ func TestShortcutIconAndWidgetOrdering(t *testing.T) {
 		_ = store.db.Close()
 		appStore, widgetIconDir = oldStore, oldDir
 	})
-	shortcut := WidgetConfig{Type: "shortcut", Name: "Example", Href: site.URL, Width: 1, Height: 1, Options: map[string]string{"show_text": "true"}}
+	shortcut := WidgetConfig{Type: "shortcut", Name: "Example", Href: site.URL, Width: 1, Height: 1, Options: map[string]string{"show_text": "true", "alignment": "right"}}
 	payload, _ := json.Marshal(shortcut)
 	response := httptest.NewRecorder()
 	widgetConfigsHandler(response, httptest.NewRequest(http.MethodPost, "/api/widgets", bytes.NewReader(payload)))
@@ -194,7 +205,7 @@ func TestShortcutIconAndWidgetOrdering(t *testing.T) {
 		t.Fatalf("reorder: %d %s", response.Code, response.Body.String())
 	}
 	saved, err := widgetConfigs(appStore.Snapshot())
-	if err != nil || saved[0].SortOrder != 1 || saved[1].SortOrder != 0 || saved[0].Options["show_text"] != "true" {
+	if err != nil || saved[0].SortOrder != 1 || saved[1].SortOrder != 0 || saved[0].Options["show_text"] != "true" || saved[0].Options["alignment"] != "right" {
 		t.Fatalf("incorrect saved order or shortcut options: %+v, %v", saved, err)
 	}
 
