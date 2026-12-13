@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Simplemark</title>
   <link id="page-icon" rel="icon" href="/static/default-icon.svg?v=2">
-  <link rel="stylesheet" href="/static/app.css?v=43">
+  <link rel="stylesheet" href="/static/app.css?v=44">
 </head>
 <body>
   <header class="topbar">
@@ -58,7 +58,7 @@
     <section id="page-widget-panel" class="widget-area" aria-label="Page widgets" hidden>
       <div id="page-widget-list"></div>
     </section>
-    <section id="bottom-widget-panel" class="widget-area" aria-label="Widgets below bookmarks" hidden>
+    <section id="bottom-widget-panel" class="widget-area" aria-label="Middle widgets" hidden>
       <div id="bottom-widget-list"></div>
     </section>
   </main>
@@ -271,7 +271,13 @@
             </select>
           </label>
           <label>Bookmarks area height <span id="bookmark-panel-height-value">100%</span><input type="range" min="30" max="100" step="5" id="bookmark-panel-height"></label>
-          <p class="settings-help">Reduce the height to make a separate widget area appear below bookmarks. The full-height setting is the default.</p>
+          <p class="settings-help">Reduce the height to make a separate middle widget area appear. The full-height setting is the default.</p>
+          <label>Bookmarks position
+            <select id="bookmark-position">
+              <option value="top">Above middle widgets</option>
+              <option value="bottom">Below middle widgets</option>
+            </select>
+          </label>
           <label class="settings-checkbox"><input id="toggle-bookmark-folders" type="checkbox"> Include bookmark folders in the expand/collapse all button</label>
         </section>
         <section>
@@ -344,6 +350,6 @@
     </svg>
   </button>
   <script src="/static/password-peek.js?v=1"></script>
-  <script src="/static/app.js?v=43"></script>
+  <script src="/static/app.js?v=45"></script>
 </body>
 </html>

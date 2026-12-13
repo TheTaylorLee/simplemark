@@ -17,9 +17,12 @@ const expandedFolders = new Set();
 const BUILTIN_ICON_URL = "/static/default-icon.svg?v=2";
 let draggedWidgetId = null;
 let editingSectionId = null;
+let pendingSectionPage = 0;
+let pendingSectionSide = "left";
 let deletingSectionId = null;
 const collapseAllSectionsNextByPage = new Map();
 let updatingAllSections = false;
+const stackedDashboard = window.matchMedia("(max-width: 1200px)");
 
 const $ = (selector) => document.querySelector(selector);
 
@@ -145,11 +148,15 @@ function renderWidgetPages() {
   bottomPanel.hidden = !isMainPage || bookmarkHeight >= 100;
   const dashboard = $("#dashboard-shell");
   dashboard.classList.toggle("home-bottom-active", isMainPage && bookmarkHeight < 100);
-  dashboard.style.gridTemplateRows = activeWidgetPage > 0 ? "1fr" : bookmarkHeight < 100
-    ? `${bookmarkHeight}fr ${100 - bookmarkHeight}fr`
-    : "1fr 0fr";
+  const bookmarksBelow = settings.bookmark_position === "bottom";
+  dashboard.classList.toggle("bookmarks-below", isMainPage && bookmarksBelow);
+  const bookmarkRow = bookmarkHeight < 100 ? `${bookmarkHeight}fr` : "1fr";
+  const middleRow = bookmarkHeight < 100 ? `${100 - bookmarkHeight}fr` : "0fr";
+  dashboard.style.gridTemplateRows = activeWidgetPage > 0 ? "1fr" :
+    bookmarksBelow ? `${middleRow} ${bookmarkRow}` : `${bookmarkRow} ${middleRow}`;
   $("#page-widget-panel").hidden = isMainPage;
   dashboard.classList.toggle("widget-page-active", activeWidgetPage > 0);
+  syncDashboardPanelOrder();
   if (nav.hidden) return;
   for (let page = 1; page <= pageCount; page += 1) {
     const button = document.createElement("button");
@@ -165,6 +172,30 @@ function renderWidgetPages() {
     nav.appendChild(button);
   }
 }
+
+function syncDashboardPanelOrder() {
+  const dashboard = $("#dashboard-shell");
+  const bookmarksBelow = settings.bookmark_position === "bottom";
+  const bookmark = $("#bookmark-panel");
+  const left = $("#left-widget-panel");
+  const right = $("#right-widget-panel");
+  const middle = $("#bottom-widget-panel");
+  const page = $("#page-widget-panel");
+  let panels;
+  if (stackedDashboard.matches) {
+    panels = bookmarksBelow ? [left, right, middle, bookmark, page] : [bookmark, left, right, middle, page];
+  } else {
+    panels = bookmarksBelow ? [left, middle, bookmark, right, page] : [left, bookmark, middle, right, page];
+  }
+  if (panels.some((panel, index) => dashboard.children[index] !== panel)) {
+    const focused = document.activeElement;
+    const restoreFocus = dashboard.contains(focused);
+    dashboard.append(...panels);
+    if (restoreFocus) focused.focus({preventScroll: true});
+  }
+}
+
+stackedDashboard.addEventListener("change", syncDashboardPanelOrder);
 
 function setActiveWidgetPage(page) {
   activeWidgetPage = page;
@@ -232,7 +263,7 @@ function renderWidgets() {
   if (activeWidgetPage === 0) {
     renderWidgetColumn(leftList, pageWidgets.filter((widget, index) => widgetSide(widget, index) === "left"), "Left widgets", "left");
     renderWidgetColumn(rightList, pageWidgets.filter((widget, index) => widgetSide(widget, index) === "right"), "Right widgets", "right");
-    renderWidgetColumn(bottomList, pageWidgets.filter(widget => widget.side === "bottom"), "Widgets below bookmarks", "bottom");
+    renderWidgetColumn(bottomList, pageWidgets.filter(widget => widget.side === "bottom"), "Middle widgets", "bottom");
     return;
   }
 
@@ -728,12 +759,14 @@ for (const panel of document.querySelectorAll(".widget-area")) {
   panel.addEventListener("contextmenu", event => {
     if (event.target.closest(".service-widget, .widget-section")) return;
     event.preventDefault();
-    const side = event.target.closest("[data-widget-side]")?.dataset.widgetSide ||
-      (panel.id === "bottom-widget-panel" ? "bottom" : "left");
-    showWidgetContextMenu(event, [{
-      label: "Add widget",
-      run: () => openWidgetTypeDialog(activeWidgetPage, side),
-    }]);
+    const page = activeWidgetPage;
+    const side = page === 0 ? event.target.closest("[data-widget-side]")?.dataset.widgetSide ||
+      (panel.id === "bottom-widget-panel" ? "bottom" : panel.id === "right-widget-panel" ? "right" : "left") : "";
+    showWidgetContextMenu(event, [
+      {label: "Add widget", run: () => openWidgetTypeDialog(page, side)},
+      {label: "Add widget section", run: () => openWidgetSectionDialog(null, page, side)},
+      {label: "Add widget shortcut", run: () => openShortcutDialog(page, side)},
+    ]);
   });
 }
 
@@ -1926,6 +1959,7 @@ async function openSettings() {
   $("#bookmark-text-color").value = settings.bookmark_text_color || "#ffffff";
   $("#folder-text-color").value = settings.folder_text_color || "#ffffff";
   $("#bookmark-spacing").value = settings.bookmark_spacing || "normal";
+  $("#bookmark-position").value = settings.bookmark_position || "top";
   $("#bookmark-panel-height").value = String(bookmarkPanelHeight());
   $("#bookmark-panel-height").max = widgets.some(widget => widget.page === 0 && widget.side === "bottom") ? "80" : "100";
   $("#bookmark-panel-height-value").textContent = `${$("#bookmark-panel-height").value}%`;
@@ -2537,18 +2571,23 @@ $("#add-widget-choice").onclick = () => {
 };
 $("#add-shortcut-choice").onclick = () => {
   $("#add-menu-dialog").close();
-  pendingWidgetPage = activeWidgetPage;
-  pendingWidgetSide = activeWidgetPage === 0 ? "left" : "";
-  openWidgetDialog("shortcut", null, activeWidgetPage);
+  openShortcutDialog();
 };
-function openWidgetSectionDialog(section = null) {
+function openShortcutDialog(page = activeWidgetPage, side = page === 0 ? "left" : "") {
+  pendingWidgetPage = page;
+  pendingWidgetSide = side;
+  openWidgetDialog("shortcut", null, page);
+}
+function openWidgetSectionDialog(section = null, page = activeWidgetPage, side = page === 0 ? "left" : "") {
+  pendingSectionPage = page;
+  pendingSectionSide = side;
   editingSectionId = section?.id || null;
   $("#widget-section-title").textContent = section ? "Edit widget section" : "Add widget section";
   $("#widget-section-name").value = section?.name || "";
   $("#widget-section-icon").value = "";
   $("#widget-section-remove-icon").checked = false;
   $("#widget-section-remove-icon-label").hidden = !(section?.customIcon || section?.icon);
-  $("#widget-section-page").value = String(section?.page ?? activeWidgetPage);
+  $("#widget-section-page").value = String(section?.page ?? page);
   $("#widget-section-width").value = String(section?.width || 4);
   $("#widget-section-collapsed").checked = Boolean(section?.collapsed);
   $("#widget-section-dialog").showModal();
@@ -2573,7 +2612,8 @@ $("#widget-section-form").onsubmit = async event => {
   const section = {
     ...(existing || {type: "section", width: 4, height: 1}),
     page,
-    side: existing && page === existing.page ? existing.side : page === 0 ? "left" : "",
+    side: existing && page === existing.page ? existing.side :
+      page === 0 ? !existing && page === pendingSectionPage ? pendingSectionSide : "left" : "",
     name: $("#widget-section-name").value.trim(),
     icon: $("#widget-section-remove-icon").checked ? "" : (existing?.icon || ""),
     width: Number($("#widget-section-width").value),
@@ -2891,6 +2931,7 @@ async function saveSettings(closeAfterSave) {
     bookmark_text_color: $("#bookmark-text-color").value,
     folder_text_color: $("#folder-text-color").value,
     bookmark_spacing: $("#bookmark-spacing").value,
+    bookmark_position: $("#bookmark-position").value,
     bookmark_panel_height: $("#bookmark-panel-height").value,
     default_icon: settings.default_icon || "",
     web_icon: settings.web_icon || "",

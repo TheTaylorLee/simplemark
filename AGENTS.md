@@ -1,7 +1,6 @@
 # Agent Guide
 
-At the beginning of every session, read `.agent-local-instructions.md` when
-present and follow its project-specific directions alongside this guide,
+At the beginning of every session, read all instructions listed in .github/instructions when and follow its project-specific directions alongside this guide,
 subject to the data-safety requirements below.
 
 ## Project
@@ -76,7 +75,3 @@ git diff --check
 docker build -t simplemark:test .
 docker run --rm --name simplemark-test -p 2222:8090 simplemark:test
 ```
-
-Use host port 2222 for the test container to avoid the production container on
-8090; do not bind production `/data` into it. Follow local instructions when
-using the integrated browser.

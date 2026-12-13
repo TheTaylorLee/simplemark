@@ -245,6 +245,7 @@ dialog button:disabled { opacity: .4; cursor: default; }
 #page-widget-panel { grid-area: page; }
 #bottom-widget-panel { grid-area: bottom; }
 #dashboard-shell.home-bottom-active { row-gap: 16px; }
+#dashboard-shell.bookmarks-below { grid-template-areas: "left bottom right" "left bookmark right"; }
 #bookmark-list {
   height: 100%;
   overflow-y: auto;
@@ -901,9 +902,6 @@ dialog button.danger-button:hover { background: rgba(153,27,27,.65); }
     height: min(var(--bookmark-height-mobile, 48vh), 460px);
     min-height: min(260px, var(--bookmark-height-mobile, 48vh));
   }
-  #bottom-widget-panel { order: 2; }
-  #left-widget-panel { order: 3; }
-  #right-widget-panel { order: 4; }
   .widget-area { flex: 0 0 auto; max-height: 50vh; overflow-y: auto; }
   .widget-page-active #page-widget-panel { flex: 1 0 100%; max-height: none; }
   #bookmark-list { width: 100%; }
@@ -935,9 +933,10 @@ dialog button.danger-button:hover { background: rgba(153,27,27,.65); }
     height: min(var(--bookmark-height-mobile, 48vh), 460px);
     min-height: min(260px, var(--bookmark-height-mobile, 48vh));
   }
-  #bottom-widget-panel { order: 2; }
-  #left-widget-panel { order: 3; }
-  #right-widget-panel { order: 4; }
+  #left-widget-panel { order: 2; }
+  #right-widget-panel { order: 3; }
+  #bottom-widget-panel { order: 4; }
+  #dashboard-shell.bookmarks-below #bookmark-panel { order: 5; }
   .widget-area {
     width: 100%;
     flex: 0 0 auto;

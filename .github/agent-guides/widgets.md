@@ -18,6 +18,8 @@
   1x1, with sizes up to 8x6. Their required href supplies the cached favicon
   unless a custom icon is set; a shortcut can optionally display its name beside
   the icon and can be cloned from its context menu.
+- The empty widget-area context menu can add a widget, section, or shortcut to
+  that page and Home placement.
 - Widget sections are non-nested containers stored with widget configurations.
   Keep their contents, placement, and collapse state persistent; moving a
   section, including through its page editor, moves its contents, while deletion

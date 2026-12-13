@@ -64,6 +64,7 @@ func TestBackupRoundTripRestoresSourceAuthentication(t *testing.T) {
 		state.Settings["future_setting"] = "future value"
 		state.Settings["toggle_bookmark_folders"] = "true"
 		state.Settings["bookmark_spacing"] = "compact"
+		state.Settings["bookmark_position"] = "bottom"
 		state.Settings["widget_refresh_interval"] = "30"
 		return saveWidgetConfigs(state, []WidgetConfig{{ID: "test", Type: "customapi", Options: map[string]string{"api_key": "service-secret"}}})
 	}); err != nil {
@@ -125,6 +126,7 @@ func TestBackupRoundTripRestoresSourceAuthentication(t *testing.T) {
 		state.Nodes = map[int64]Node{2: {ID: 2, Kind: "folder", Name: "Destination"}}
 		state.Settings["toggle_bookmark_folders"] = "false"
 		state.Settings["bookmark_spacing"] = "normal"
+		state.Settings["bookmark_position"] = "top"
 		state.Settings["widget_refresh_interval"] = "10"
 		return nil
 	}); err != nil {
@@ -143,6 +145,9 @@ func TestBackupRoundTripRestoresSourceAuthentication(t *testing.T) {
 	}
 	if state.Settings["bookmark_spacing"] != "compact" {
 		t.Fatal("bookmark spacing setting not restored")
+	}
+	if state.Settings["bookmark_position"] != "bottom" {
+		t.Fatal("bookmark position setting not restored")
 	}
 	if state.Settings["widget_refresh_interval"] != "30" {
 		t.Fatal("widget refresh interval not restored")
@@ -267,6 +272,9 @@ func TestRestoreLegacyBackupEncryptsSecretsAndKeepsLogin(t *testing.T) {
 	}
 	if settings["bookmark_spacing"] != "normal" {
 		t.Fatal("legacy backup should default bookmark spacing to normal")
+	}
+	if settings["bookmark_position"] != "top" {
+		t.Fatal("legacy backup should default bookmark position to top")
 	}
 	if settings["widget_refresh_interval"] != "10" {
 		t.Fatal("legacy backup should default widget refresh interval to 10 seconds")

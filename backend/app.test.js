@@ -34,7 +34,7 @@ test("bookmark settings load, save, and apply appearance values", async () => {
   const elements = new Map();
   const classes = new Set();
   let saved = {
-    auth_username: "admin", bookmark_spacing: "compact", bookmark_panel_height: "75",
+    auth_username: "admin", bookmark_spacing: "compact", bookmark_panel_height: "75", bookmark_position: "bottom",
     bookmark_text_color: "#123456", folder_text_color: "#abcdef",
   };
   const context = {
@@ -63,6 +63,7 @@ test("bookmark settings load, save, and apply appearance values", async () => {
   await context.openSettings();
   assert.equal(context.$("#bookmark-spacing").value, "compact");
   assert.equal(context.$("#bookmark-panel-height").value, "75");
+  assert.equal(context.$("#bookmark-position").value, "bottom");
   assert.equal(context.$("#widget-refresh-interval").value, "10");
   context.applySettings();
   assert.equal(classes.has("compact-bookmarks"), true);
@@ -70,10 +71,12 @@ test("bookmark settings load, save, and apply appearance values", async () => {
   assert.equal(context.document.documentElement.style.values["--primary-text"], "#abcdef");
   context.$("#bookmark-spacing").value = "normal";
   context.$("#bookmark-panel-height").value = "60";
+  context.$("#bookmark-position").value = "top";
   context.$("#widget-refresh-interval").value = "20";
   await context.saveSettings(false);
   assert.equal(saved.bookmark_spacing, "normal");
   assert.equal(saved.bookmark_panel_height, "60");
+  assert.equal(saved.bookmark_position, "top");
   assert.equal(saved.widget_refresh_interval, "20");
   assert.equal(classes.has("compact-bookmarks"), false);
   context.$("#bookmark-spacing").value = "compact";
@@ -81,8 +84,93 @@ test("bookmark settings load, save, and apply appearance values", async () => {
   assert.equal(saved.bookmark_spacing, "compact");
   assert.equal(classes.has("compact-bookmarks"), true);
   delete saved.bookmark_spacing;
+  delete saved.bookmark_position;
   await context.openSettings();
   assert.equal(context.$("#bookmark-spacing").value, "normal");
+  assert.equal(context.$("#bookmark-position").value, "top");
+});
+
+test("Home panel ordering preserves height, visibility, and numbered pages", () => {
+  const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const start = source.indexOf("function renderWidgetPages()");
+  const end = source.indexOf('\nstackedDashboard.addEventListener(', start);
+  assert.ok(start >= 0 && end > start);
+  const elements = new Map();
+  const classes = new Set();
+  for (const id of ["bookmark-panel", "left-widget-panel", "right-widget-panel", "bottom-widget-panel", "page-widget-panel"]) {
+    const element = new Element();
+    element.id = id;
+    element.removeAttribute = name => delete element.attributes[name];
+    elements.set(`#${id}`, element);
+  }
+  const dashboard = new Element();
+  dashboard.children = [...elements.values()];
+  dashboard.append = (...children) => { dashboard.children = children; };
+  dashboard.contains = element => element === focused;
+  let focusRestored = false;
+  const focused = {focus: () => { focusRestored = true; }};
+  dashboard.classList.toggle = (name, enabled) => enabled ? classes.add(name) : classes.delete(name);
+  elements.set("#dashboard-shell", dashboard);
+  const context = {
+    settings: {bookmark_position: "top", widget_pages: "0"},
+    widgets: [], activeWidgetPage: 0, stackedDashboard: {matches: false},
+    $: selector => {
+      if (!elements.has(selector)) {
+        const element = new Element();
+        element.removeAttribute = name => delete element.attributes[name];
+        elements.set(selector, element);
+      }
+      return elements.get(selector);
+    },
+    document: {createElement: () => new Element(), activeElement: focused},
+    bindWidgetPageDropTarget() {},
+    bookmarkPanelHeight() {
+      const height = Number(context.settings.bookmark_panel_height || 100);
+      return context.widgets.some(widget => widget.page === 0 && widget.side === "bottom") ? Math.min(height, 80) : height;
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end), context);
+  const order = () => dashboard.children.map(panel => panel.id);
+  context.settings.bookmark_panel_height = "75";
+  context.renderWidgetPages();
+  assert.equal(dashboard.style.gridTemplateRows, "75fr 25fr");
+  assert.deepEqual(order(), ["left-widget-panel", "bookmark-panel", "bottom-widget-panel", "right-widget-panel", "page-widget-panel"]);
+  assert.equal(context.$("#bottom-widget-panel").hidden, false);
+
+  context.settings.bookmark_position = "bottom";
+  context.renderWidgetPages();
+  assert.equal(dashboard.style.gridTemplateRows, "25fr 75fr");
+  assert.equal(classes.has("bookmarks-below"), true);
+  assert.deepEqual(order(), ["left-widget-panel", "bottom-widget-panel", "bookmark-panel", "right-widget-panel", "page-widget-panel"]);
+
+  context.stackedDashboard.matches = true;
+  focusRestored = false;
+  context.syncDashboardPanelOrder();
+  assert.equal(focusRestored, true);
+  assert.deepEqual(order(), ["left-widget-panel", "right-widget-panel", "bottom-widget-panel", "bookmark-panel", "page-widget-panel"]);
+  context.settings.bookmark_position = "top";
+  context.renderWidgetPages();
+  assert.deepEqual(order(), ["bookmark-panel", "left-widget-panel", "right-widget-panel", "bottom-widget-panel", "page-widget-panel"]);
+
+  context.settings.bookmark_position = "bottom";
+  context.settings.bookmark_panel_height = "100";
+  context.renderWidgetPages();
+  assert.equal(context.$("#bottom-widget-panel").hidden, true);
+  assert.equal(dashboard.style.gridTemplateRows, "0fr 1fr");
+  context.widgets = [{page: 0, side: "bottom"}];
+  context.renderWidgetPages();
+  assert.equal(context.$("#bottom-widget-panel").hidden, false);
+  assert.equal(dashboard.style.gridTemplateRows, "20fr 80fr");
+
+  context.settings.widget_pages = "1";
+  context.activeWidgetPage = 1;
+  context.renderWidgetPages();
+  assert.equal(context.$("#bookmark-panel").hidden, true);
+  assert.equal(context.$("#bottom-widget-panel").hidden, true);
+  assert.equal(context.$("#page-widget-panel").hidden, false);
+  assert.equal(classes.has("bookmarks-below"), false);
+  assert.equal(dashboard.style.gridTemplateRows, "1fr");
 });
 
 test("primary and secondary text colors cover their UI roles", () => {
@@ -475,6 +563,56 @@ test("widget links use configured href and never API option URLs", async () => {
   });
   endpointOnly.oncontextmenu({preventDefault() {}, stopPropagation() {}, clientX: 0, clientY: 0});
   assert.equal(actions.find(action => action.label === "Copy link").disabled, true);
+});
+
+test("widget-area context actions use the clicked page and placement", () => {
+  const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const menuStart = source.indexOf('for (const panel of document.querySelectorAll(".widget-area"))');
+  const menuEnd = source.indexOf("\nconst widgetDataCache", menuStart);
+  const shortcutStart = source.indexOf("function openShortcutDialog(");
+  const shortcutEnd = source.indexOf("\nfunction openWidgetSectionDialog(", shortcutStart);
+  assert.ok(menuStart >= 0 && menuEnd > menuStart && shortcutStart >= 0 && shortcutEnd > shortcutStart);
+  const panels = ["left-widget-panel", "right-widget-panel", "bottom-widget-panel", "page-widget-panel"].map(id => {
+    const panel = new Element();
+    panel.id = id;
+    return panel;
+  });
+  let actions = [];
+  const calls = [];
+  const context = {
+    activeWidgetPage: 0, pendingWidgetPage: 0, pendingWidgetSide: "left",
+    document: {querySelectorAll: () => panels},
+    showWidgetContextMenu: (_event, nextActions) => { actions = nextActions; },
+    openWidgetTypeDialog: (page, side) => calls.push(["widget", page, side]),
+    openWidgetSectionDialog: (_section, page, side) => calls.push(["section", page, side]),
+    openWidgetDialog: (type, _widget, page) => calls.push([type, page, context.pendingWidgetSide]),
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(menuStart, menuEnd) + source.slice(shortcutStart, shortcutEnd), context);
+  const openMenu = (panel, side = null, onCard = false) => {
+    let prevented = false;
+    panel.oncontextmenu({
+      target: {closest: selector => selector.startsWith(".service-widget")
+        ? onCard : side === null ? null : {dataset: {widgetSide: side}}},
+      preventDefault() { prevented = true; },
+    });
+    return prevented;
+  };
+  assert.equal(openMenu(panels[1]), true);
+  assert.deepEqual(Array.from(actions, action => action.label), ["Add widget", "Add widget section", "Add widget shortcut"]);
+  actions.forEach(action => action.run());
+  assert.deepEqual(calls, [["widget", 0, "right"], ["section", 0, "right"], ["shortcut", 0, "right"]]);
+  assert.equal(context.pendingWidgetPage, 0);
+  openMenu(panels[2], "bottom");
+  actions[1].run();
+  actions[2].run();
+  assert.deepEqual(calls.slice(-2), [["section", 0, "bottom"], ["shortcut", 0, "bottom"]]);
+  context.activeWidgetPage = 2;
+  openMenu(panels[3]);
+  actions.forEach(action => action.run());
+  assert.deepEqual(calls.slice(-3), [["widget", 2, ""], ["section", 2, ""], ["shortcut", 2, ""]]);
+  assert.equal(context.pendingWidgetPage, 2);
+  assert.equal(openMenu(panels[1], null, true), false);
 });
 
 test("bookmark context menus expose copy link and disable it for folders", () => {
@@ -905,6 +1043,7 @@ test("section editor uploads, clears and retries a failed new icon without creat
   let failUpload = true;
   const context = {
     $: selector => elements[selector], widgets: [], editingSectionId: null, activeWidgetPage: 0,
+    pendingSectionPage: 0, pendingSectionSide: "left",
     alert: message => alerts.push(message),
     api: async (url, options) => {
       calls.push({url, method: options.method, body: JSON.parse(options.body)});
@@ -955,6 +1094,26 @@ test("section editor uploads, clears and retries a failed new icon without creat
   elements["#widget-section-page"].value = "0";
   await elements["#widget-section-form"].onsubmit({preventDefault() {}});
   assert.equal(calls.at(-1).body.page, 0);
+  assert.equal(calls.at(-1).body.side, "left");
+  for (const side of ["right", "bottom"]) {
+    context.widgets = [];
+    context.openWidgetSectionDialog(null, 0, side);
+    elements["#widget-section-name"].value = "New section";
+    await elements["#widget-section-form"].onsubmit({preventDefault() {}});
+    assert.equal(calls.at(-1).body.page, 0);
+    assert.equal(calls.at(-1).body.side, side);
+  }
+  context.widgets = [];
+  context.openWidgetSectionDialog(null, 2, "");
+  elements["#widget-section-name"].value = "Other page";
+  await elements["#widget-section-form"].onsubmit({preventDefault() {}});
+  assert.equal(calls.at(-1).body.page, 2);
+  assert.equal(calls.at(-1).body.side, "");
+  context.widgets = [];
+  context.openWidgetSectionDialog(null, 2, "");
+  elements["#widget-section-page"].value = "0";
+  elements["#widget-section-name"].value = "Moved to Home";
+  await elements["#widget-section-form"].onsubmit({preventDefault() {}});
   assert.equal(calls.at(-1).body.side, "left");
 });
 
