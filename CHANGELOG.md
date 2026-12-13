@@ -1,6 +1,7 @@
 # Changelog
 
 ## v1.14.0
+- Added spacing around settings separators and background controls, and kept the action buttons clear of scrolling content.
 - Added an Open-Meteo weather widget with optional three-day and hourly forecasts and three icon themes.
 - Added shortcut alignment options. Auto centers icons and left-aligns shortcuts with text.
 
