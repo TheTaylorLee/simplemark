@@ -14,7 +14,7 @@ function dockerElement(tag, text, className) {
 const dockerActionIcons = {
   start: "M8 5v14l11-7z",
   stop: "M6 6h12v12H6z",
-  restart: "M20 7v5h-5m5 0a8 8 0 1 1-2.3-5.7L20 9",
+  restart: "M20 10A8 8 0 1 0 20 15M20 4v6h-6",
   redeploy: "M4 11V6l8-4 8 4v5m-16-5 8 4 8-4M12 10v5m-5 2 5 5 5-5m-5 5v-7",
   terminal: "M3 5h18v14H3zM6 9l3 3-3 3m6 0h5",
   logs: "M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6",
