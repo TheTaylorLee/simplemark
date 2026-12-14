@@ -1,5 +1,8 @@
 # Changelog
 
+## v2.2.0
+- Added a global search flyout with bookmark paths, interactive widgets and shortcuts, and Docker container and stack controls. Search leaves the dashboard in place and shares live data with it.
+
 ## v2.1.0
 - Kept login, context menus, settings, and editing on the original dark styling for readability.
 - Added customizable Glass, Material, and Minimal appearance presets with shared surface controls. Added Classic, Material, and Monochrome folder icons, with an adjustable monochrome color in Bookmarks settings and per-folder custom uploads.

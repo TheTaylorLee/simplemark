@@ -19,6 +19,9 @@
   placeholder; enabled sites follow the order set in Search settings and exactly
   one enabled site is selected as default when any are enabled. Google is the
   initial default.
+- Keep global search results below the search sites on every dashboard page.
+  Search bookmark names locally, preserving the original tree and displaying
+  folder paths inline. Keep typing and dismissal independent of dashboard rendering.
 - Search-site favicon requests are limited to configured enabled sites and
   cached in `/data/search-icons`.
 - Drag-and-drop supports ordering and moving nodes. Show users whether a drop

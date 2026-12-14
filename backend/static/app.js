@@ -150,15 +150,14 @@ function childrenOf(parentId) {
 }
 
 function render() {
-  const query = $("#search").value.trim().toLowerCase();
+  rebuildSearchIndex();
   const list = $("#bookmark-list");
   list.innerHTML = "";
-  $("#clear-search").hidden = $("#search").value.length === 0;
-  renderSearchSiteLinks();
+  renderSearch();
   if (!nodes.length) {
     list.innerHTML = '<div class="tree-row">No bookmarks yet. Use + to add one.</div>';
   } else {
-    for (const node of childrenOf(null)) list.appendChild(renderNode(node, 0, query));
+    for (const node of childrenOf(null)) list.appendChild(renderNode(node, 0));
   }
   renderWidgetPages();
   renderWidgets();
@@ -602,18 +601,99 @@ function copyLinkAction(rawURL) {
   };
 }
 
-function renderWidget(widget) {
+function renderWidget(widget, searchResult = false) {
   const card = document.createElement("article");
   const shortcut = widget.type === "shortcut";
   card.className = `service-widget${shortcut ? " shortcut" : ""} widget-width-${widget.width || 4} widget-height-${widget.height || 1}`;
   card.dataset.widgetId = widget.id;
   card.dataset.widgetRows = String(widget.height || 1);
-  card.draggable = true;
+  card.draggable = !searchResult;
   const serviceURL = widgetServiceURL(widget);
   card.addEventListener("click", event => {
     if (!serviceURL || event.target.closest("button,a,iframe")) return;
     window.open(serviceURL, "_blank", "noopener,noreferrer");
   });
+  if (!searchResult) enableWidgetEditing(card, widget, shortcut);
+
+  if (shortcut) {
+    const link = document.createElement("a");
+    link.className = "shortcut-link";
+    link.href = serviceURL;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.title = widget.name;
+    link.setAttribute("aria-label", widget.name);
+    link.draggable = false;
+    const image = document.createElement("img");
+    image.alt = "";
+    image.draggable = false;
+    if (searchResult) image.loading = "lazy";
+    image.src = `/api/widgets/${encodeURIComponent(widget.id)}/icon?v=${encodeURIComponent(widget.customIcon || widget.href)}`;
+    image.onerror = () => { image.onerror = null; image.src = settings.default_icon || BUILTIN_ICON_URL; };
+    link.appendChild(image);
+    const showText = widget.options?.show_text === "true";
+    const alignment = widget.options?.alignment;
+    link.style.justifyContent = alignment && alignment !== "auto" ? alignment : (showText ? "left" : "center");
+    if (showText) {
+      link.classList.add("shortcut-has-text");
+      const text = document.createElement("span");
+      text.textContent = widget.name;
+      link.appendChild(text);
+    }
+    card.appendChild(link);
+    return card;
+  }
+
+  if (widget.type !== "calendar" && widget.type !== "weather") {
+    const header = document.createElement("header");
+    header.className = "service-widget-header";
+    const icon = document.createElement("span");
+    icon.className = "service-widget-icon";
+    icon.setAttribute("aria-hidden", "true");
+    icon.textContent = widget.name.trim().slice(0, 1).toUpperCase();
+    const serviceIcon = document.createElement("img");
+    serviceIcon.alt = "";
+    const iconURL = `/api/widgets/${encodeURIComponent(widget.id)}/icon?style=${encodeURIComponent(settings.widget_icon_style || "colored")}&v=${encodeURIComponent(widget.customIcon || (widget.type === "disk-space" ? "disk-space" : "global"))}`;
+    serviceIcon.src = iconURL;
+    serviceIcon.onload = () => {
+      if (icon.isConnected) icon.replaceChildren(serviceIcon);
+    };
+    for (const [retry, delay] of [[1, 15000], [2, 60000]]) {
+      window.setTimeout(() => {
+        if (serviceIcon.isConnected) serviceIcon.src = `${iconURL}&retry=${retry}`;
+      }, delay);
+    }
+    const title = document.createElement(widget.type === "disk-space" ? "span" : "a");
+    title.className = "service-widget-title";
+    title.classList.toggle("disk-space-label", widget.type === "disk-space");
+    title.textContent = widget.name;
+    if (widget.type !== "disk-space") {
+      title.href = serviceURL || "#";
+      if (!serviceURL) title.addEventListener("click", event => event.preventDefault());
+      title.target = "_blank";
+      title.rel = "noopener noreferrer";
+    }
+    title.title = widget.name;
+    header.append(icon, title);
+    card.appendChild(header);
+  }
+
+  const data = document.createElement("div");
+  data.className = "service-widget-data";
+  data.dataset.widgetType = widget.type;
+  if (widget.type === "weather") data.dataset.weatherIconTheme = widget.options?.icon_theme || "Color";
+  data.textContent = "Loading…";
+  card.appendChild(data);
+  if (searchResult) observeSearchWidget(widget, data);
+  else {
+    loadWidgetData(widget, data);
+    scheduleWidgetRefresh(widget, data);
+  }
+
+  return card;
+}
+
+function enableWidgetEditing(card, widget, shortcut) {
   card.addEventListener("contextmenu", event => {
     event.preventDefault();
     event.stopPropagation();
@@ -678,79 +758,6 @@ function renderWidget(widget) {
     card.classList.remove("dragging", "widget-drop-before", "widget-drop-after");
     document.querySelectorAll(".widget-drop-active, .widget-page-drop-target").forEach(element => element.classList.remove("widget-drop-active", "widget-page-drop-target"));
   });
-
-  if (shortcut) {
-    const link = document.createElement("a");
-    link.className = "shortcut-link";
-    link.href = serviceURL;
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    link.title = widget.name;
-    link.setAttribute("aria-label", widget.name);
-    link.draggable = false;
-    const image = document.createElement("img");
-    image.alt = "";
-    image.draggable = false;
-    image.src = `/api/widgets/${encodeURIComponent(widget.id)}/icon?v=${encodeURIComponent(widget.customIcon || widget.href)}`;
-    image.onerror = () => { image.onerror = null; image.src = settings.default_icon || BUILTIN_ICON_URL; };
-    link.appendChild(image);
-    const showText = widget.options?.show_text === "true";
-    const alignment = widget.options?.alignment;
-    link.style.justifyContent = alignment && alignment !== "auto" ? alignment : (showText ? "left" : "center");
-    if (showText) {
-      link.classList.add("shortcut-has-text");
-      const text = document.createElement("span");
-      text.textContent = widget.name;
-      link.appendChild(text);
-    }
-    card.appendChild(link);
-    return card;
-  }
-
-  if (widget.type !== "calendar" && widget.type !== "weather") {
-    const header = document.createElement("header");
-    header.className = "service-widget-header";
-    const icon = document.createElement("span");
-    icon.className = "service-widget-icon";
-    icon.setAttribute("aria-hidden", "true");
-    icon.textContent = widget.name.trim().slice(0, 1).toUpperCase();
-    const serviceIcon = document.createElement("img");
-    serviceIcon.alt = "";
-    const iconURL = `/api/widgets/${encodeURIComponent(widget.id)}/icon?style=${encodeURIComponent(settings.widget_icon_style || "colored")}&v=${encodeURIComponent(widget.customIcon || (widget.type === "disk-space" ? "disk-space" : "global"))}`;
-    serviceIcon.src = iconURL;
-    serviceIcon.onload = () => {
-      if (icon.isConnected) icon.replaceChildren(serviceIcon);
-    };
-    for (const [retry, delay] of [[1, 15000], [2, 60000]]) {
-      window.setTimeout(() => {
-        if (serviceIcon.isConnected) serviceIcon.src = `${iconURL}&retry=${retry}`;
-      }, delay);
-    }
-    const title = document.createElement(widget.type === "disk-space" ? "span" : "a");
-    title.className = "service-widget-title";
-    title.classList.toggle("disk-space-label", widget.type === "disk-space");
-    title.textContent = widget.name;
-    if (widget.type !== "disk-space") {
-      title.href = serviceURL || "#";
-      if (!serviceURL) title.addEventListener("click", event => event.preventDefault());
-      title.target = "_blank";
-      title.rel = "noopener noreferrer";
-    }
-    title.title = widget.name;
-    header.append(icon, title);
-    card.appendChild(header);
-  }
-
-  const data = document.createElement("div");
-  data.className = "service-widget-data";
-  data.dataset.widgetType = widget.type;
-  if (widget.type === "weather") data.dataset.weatherIconTheme = widget.options?.icon_theme || "Color";
-  data.textContent = "Loading…";
-  card.appendChild(data);
-  loadWidgetData(widget, data);
-  scheduleWidgetRefresh(widget, data);
-
-  return card;
 }
 
 function widgetDropBefore(card, event) {
@@ -896,6 +903,15 @@ function widgetRefreshInterval(widget) {
 function widgetTabFocused() {
   return document.visibilityState === "visible" && document.hasFocus();
 }
+function connectedWidgetTargets(id) {
+  const targets = widgetDataTargets.get(id)?.targets;
+  if (!targets) return [];
+  for (const target of targets) {
+    if (!target.isConnected) targets.delete(target);
+  }
+  return [...targets];
+}
+
 function scheduleWidgetRefresh(widget, target) {
   const existing = widgetRefreshTimers.get(widget.id);
   const interval = widgetRefreshInterval(widget);
@@ -909,6 +925,7 @@ function scheduleWidgetRefresh(widget, target) {
   widgetRefreshTimers.set(widget.id, timer);
   const refresh = async () => {
     if (widgetRefreshTimers.get(widget.id) !== timer) return;
+    timer.target = connectedWidgetTargets(widget.id)[0] || timer.target;
     if (!timer.target.isConnected) {
       widgetRefreshTimers.delete(widget.id);
       return;
@@ -925,7 +942,9 @@ function scheduleWidgetRefresh(widget, target) {
 }
 function refreshFocusedWidgets() {
   if (!widgetTabFocused()) return;
-  for (const {widget, target} of widgetRefreshTimers.values()) {
+  for (const timer of widgetRefreshTimers.values()) {
+    const {widget} = timer;
+    const target = connectedWidgetTargets(widget.id)[0] || timer.target;
     if (!target.isConnected || widgetFocusRefreshes.has(widget.id)) continue;
     widgetFocusRefreshes.add(widget.id);
     loadWidgetData(widget, target).finally(() => widgetFocusRefreshes.delete(widget.id));
@@ -935,14 +954,21 @@ window.addEventListener("focus", refreshFocusedWidgets);
 document.addEventListener("visibilitychange", refreshFocusedWidgets);
 async function loadWidgetData(widget, target, force = false) {
   const cacheKey = widgetCacheKey(widget);
-  const previous = widgetDataTargets.get(widget.id);
-  widgetDataTargets.set(widget.id, { cacheKey, target });
+  let entry = widgetDataTargets.get(widget.id);
+  if (entry?.cacheKey !== cacheKey) {
+    entry = {cacheKey, targets: new Set()};
+    widgetDataTargets.set(widget.id, entry);
+  }
+  connectedWidgetTargets(widget.id);
+  const added = !entry.targets.has(target);
+  entry.targets.add(target);
   const cached = widgetDataCache.get(cacheKey);
   if (cached) {
-    if (previous?.target !== target || previous.cacheKey !== cacheKey) renderWidgetValues(target, cached.data);
+    if (added) renderWidgetValues(target, cached.data);
     if (widget.type !== "weather" && !force && Date.now() - cached.time < widgetRefreshInterval(widget)) return;
   }
   if (!widgetTabFocused()) return;
+  if (entry.pending && !force && (target.dataset?.searchResult || entry.targets.size > 1)) return;
   const weather = widget.type === "weather";
   if (weather) {
     const lastRequest = weatherRequestTimes.get(cacheKey);
@@ -951,38 +977,40 @@ async function loadWidgetData(widget, target, force = false) {
   }
   const generation = (widgetCacheGeneration.get(widget.id) || 0) + 1;
   widgetCacheGeneration.set(widget.id, generation);
+  entry.pending = generation;
   try {
     const data = await api(`/api/widgets/${encodeURIComponent(widget.id)}/data`);
-    if (generation !== (widgetCacheGeneration.get(widget.id) || 0)) return;
+    if (entry !== widgetDataTargets.get(widget.id) || generation !== widgetCacheGeneration.get(widget.id)) return;
     if (!weather && !widgetTabFocused()) {
       if (cached) cached.time = 0;
       return;
     }
     if (data.error) throw new Error(data.error);
     widgetDataCache.set(cacheKey, { time: Date.now(), data });
-    const current = widgetDataTargets.get(widget.id);
-    if (current?.cacheKey === cacheKey && current.target.isConnected) {
+    for (const element of connectedWidgetTargets(widget.id)) {
       if (cached && JSON.stringify(cached.data) === JSON.stringify(data)) {
-        current.target.querySelector(".widget-refresh-error")?.remove();
+        element.querySelector(".widget-refresh-error")?.remove();
       } else {
-        renderWidgetValues(current.target, data);
+        renderWidgetValues(element, data);
       }
     }
   } catch (error) {
-    const current = widgetDataTargets.get(widget.id);
-    if (generation !== (widgetCacheGeneration.get(widget.id) || 0)) return;
+    if (entry !== widgetDataTargets.get(widget.id) || generation !== widgetCacheGeneration.get(widget.id)) return;
     if (!weather && !widgetTabFocused()) {
       if (cached) cached.time = 0;
       return;
     }
-    if (current?.cacheKey !== cacheKey || !current.target.isConnected) return;
     if (weather && !cached) widgetDataCache.set(cacheKey, {time: Date.now(), data: {error: error.message}});
-    if (!cached || cached.data.error) current.target.replaceChildren();
-    else current.target.querySelector(".widget-refresh-error")?.remove();
-    const message = document.createElement("p");
-    message.className = cached && !cached.data.error ? "widget-error widget-refresh-error" : "widget-error";
-    message.textContent = error.message || "Unable to load widget data.";
-    current.target.appendChild(message);
+    for (const element of connectedWidgetTargets(widget.id)) {
+      if (!cached || cached.data.error) element.replaceChildren();
+      else element.querySelector(".widget-refresh-error")?.remove();
+      const message = document.createElement("p");
+      message.className = cached && !cached.data.error ? "widget-error widget-refresh-error" : "widget-error";
+      message.textContent = error.message || "Unable to load widget data.";
+      element.appendChild(message);
+    }
+  } finally {
+    if (entry.pending === generation) entry.pending = null;
   }
 }
 
@@ -1581,10 +1609,10 @@ function renderSearchSiteLinks() {
         const direction = event.key === "ArrowRight" ? 1 : -1;
         buttons[(index + direction + buttons.length) % buttons.length]?.focus();
       } else if (event.key === "ArrowDown") {
-        const firstBookmark = $("#bookmark-list .bookmark-link");
-        if (firstBookmark) {
+        const firstResult = firstSearchResult();
+        if (firstResult) {
           event.preventDefault();
-          firstBookmark.focus();
+          firstResult.focus();
         }
       } else if (event.key === "ArrowUp") {
         event.preventDefault();
@@ -1612,12 +1640,9 @@ function renderSearchSiteLinks() {
   }
 }
 
-function renderNode(node, depth, query) {
-  const matches = !query || node.name.toLowerCase().includes(query);
+function renderNode(node, depth) {
   const descendants = childrenOf(node.id);
-  const descendantMatches = descendants.some(child => nameOrDescendantMatches(child, query));
-  if (query && !matches && !descendantMatches) return document.createDocumentFragment();
-  const isExpanded = Boolean(query) || expandedFolders.has(node.id);
+  const isExpanded = expandedFolders.has(node.id);
   const wrapper = document.createElement("div");
   wrapper.className = `tree-item${descendants.length && !isExpanded ? " collapsed" : ""}`;
   const row = document.createElement("div");
@@ -1700,14 +1725,13 @@ function renderNode(node, depth, query) {
   if (descendants.length && isExpanded) {
     const children = document.createElement("div");
     children.className = "children";
-    for (const child of descendants) children.appendChild(renderNode(child, depth + 1, query));
+    for (const child of descendants) children.appendChild(renderNode(child, depth + 1));
     wrapper.appendChild(children);
   }
   return wrapper;
 }
 
 function toggleFolder(node) {
-  if ($("#search").value.trim()) return;
   const wasExpanded = expandedFolders.has(node.id);
   for (const sibling of childrenOf(node.parentId)) {
     if (sibling.kind === "folder" && sibling.id !== node.id && expandedFolders.has(sibling.id)) {
@@ -1728,12 +1752,6 @@ function collapseFolderTree(folderId) {
   for (const child of childrenOf(folderId)) {
     if (child.kind === "folder") collapseFolderTree(child.id);
   }
-}
-
-function nameOrDescendantMatches(node, query) {
-  if (!query) return true;
-  if (node.name.toLowerCase().includes(query)) return true;
-  return childrenOf(node.id).some(child => nameOrDescendantMatches(child, query));
 }
 
 function openContext(event) {
@@ -1761,11 +1779,13 @@ document.addEventListener("click", event => {
   $("#context-menu").hidden = true;
   $("#bookmark-area-context-menu").hidden = true;
   $("#widget-context-menu").hidden = true;
-  if (event.target instanceof Element && event.target.closest("#search, #clear-search")) return;
+  // Action handlers can replace a Docker row before the click reaches document.
+  const path = event.composedPath?.() || [event.target];
+  if (path.some(item => item instanceof Element && item.closest("#search, #clear-search, #search-results, #docker-shell-picker, dialog"))) return;
   const search = $("#search");
   if (!search.value) return;
   search.value = "";
-  window.setTimeout(render, 0);
+  window.setTimeout(renderSearch, 0);
 });
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") {
@@ -2093,12 +2113,13 @@ async function dropNode(event) {
   }
 }
 
-$("#search").addEventListener("input", render);
+$("#search").addEventListener("input", () => renderSearch());
 document.addEventListener("keydown", event => {
-  if ($("#settings-dialog").open || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (document.querySelector("dialog[open], #docker-shell-picker:popover-open") || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
   const search = $("#search");
   if (event.target === search) return;
   const target = event.target;
+  if (event.key === " " && target instanceof Element && target.closest("button, summary")) return;
   if (target instanceof Element && target.closest("input, textarea, select, [contenteditable='true']")) return;
 
   if (event.key === "Backspace") {
@@ -2112,23 +2133,23 @@ document.addEventListener("keydown", event => {
   }
   search.focus();
   search.setSelectionRange(search.value.length, search.value.length);
-  render();
+  renderSearch();
 }, true);
 document.addEventListener("keydown", event => {
   if (event.key !== "Escape" || !$("#search").value) return;
   const target = event.target;
-  const inSearchResults = target instanceof Element && target.closest("#search-site-row, #bookmark-list");
+  const inSearchResults = target instanceof Element && target.closest("#search-site-row, #search-results");
   if (target !== $("#search") && !inSearchResults) return;
   event.preventDefault();
   $("#search").value = "";
   $("#search").focus();
-  render();
+  renderSearch();
 });
 $("#search").addEventListener("keydown", event => {
   if (event.key === "ArrowDown") {
     const firstSearchSite = $("#search-site-row .search-site-button");
-    const firstBookmark = $("#bookmark-list .bookmark-link");
-    const target = firstSearchSite || firstBookmark;
+    const firstResult = firstSearchResult();
+    const target = firstSearchSite || firstResult;
     if (target) {
       event.preventDefault();
       target.focus();
@@ -2142,7 +2163,7 @@ $("#search").addEventListener("keydown", event => {
   event.preventDefault();
   window.open(site.url.replaceAll("%s", encodeURIComponent(query)), "_blank", "noopener,noreferrer");
 });
-$("#clear-search").onclick = () => { $("#search").value = ""; $("#search").focus(); render(); };
+$("#clear-search").onclick = () => { $("#search").value = ""; $("#search").focus(); renderSearch(); };
 window.addEventListener("DOMContentLoaded", () => $("#search").focus());
 
 $("#open-import-export-settings").onclick = () => $("#import-dialog").showModal();

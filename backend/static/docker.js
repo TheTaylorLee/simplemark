@@ -1,6 +1,10 @@
 const dockerExpandedProjects = new Set();
 const dockerPendingActions = new Map();
 let dockerRefreshRunning = false;
+let dockerRefreshQueued = false;
+let dockerInventory = null;
+let dockerInventoryTime = 0;
+let dockerInventoryError = "";
 let dockerActionMessage = "";
 let dockerSettingsRequest = 0;
 
@@ -77,6 +81,40 @@ function dockerContainerRow(container) {
   return row;
 }
 
+function dockerStack(project, members, expanded = dockerExpandedProjects) {
+  const group = dockerElement("details", "", "docker-project");
+  group.open = expanded.has(project);
+  group.dataset.project = project;
+  group.ontoggle = () => {
+    if (!group.isConnected) return;
+    if (group.open) expanded.add(project);
+    else expanded.delete(project);
+    if (expanded === dockerExpandedProjects) updateDockerStackToggle();
+  };
+  const rows = dockerElement("ul", "", "docker-rows");
+  rows.append(...members.map(dockerContainerRow));
+  const summary = dockerElement("summary", project);
+  const controls = dockerElement("span", "", "docker-stack-actions");
+  const pending = dockerPendingActions.has("project:" + project);
+  const deployed = members.filter(container => !container.oneOff);
+  for (const [action, label, target, unavailable] of [
+    ["start", "Start stack", deployed.find(container => ["created", "exited"].includes(container.state)), "No stopped containers to start"],
+    ["stop", "Stop stack", deployed.find(container => ["running", "restarting"].includes(container.state)), "No running containers to stop"],
+    ["redeploy", "Redeploy stack", members.find(container => container.stackRedeploy), "Stack redeploy requires matching Compose source files for every service"],
+  ]) {
+    const control = dockerElement("span");
+    control.title = target ? label : unavailable;
+    control.append(dockerButton(label, action, event => {
+      event.preventDefault();
+      performDockerAction(target, action + "-stack");
+    }, pending || !target));
+    controls.append(control);
+  }
+  summary.prepend(controls);
+  group.append(summary, rows);
+  return group;
+}
+
 function renderDockerContainers(containers) {
   const list = $("#docker-containers");
   const projects = new Map();
@@ -91,38 +129,7 @@ function renderDockerContainers(containers) {
   }
   const fragment = document.createDocumentFragment();
   for (const project of [...projects.keys()].sort()) {
-    const group = dockerElement("details", "", "docker-project");
-    group.open = dockerExpandedProjects.has(project);
-    group.dataset.project = project;
-    group.ontoggle = () => {
-      if (!group.isConnected) return;
-      if (group.open) dockerExpandedProjects.add(project);
-      else dockerExpandedProjects.delete(project);
-      updateDockerStackToggle();
-    };
-    const rows = dockerElement("ul", "", "docker-rows");
-    const members = projects.get(project);
-    rows.append(...members.map(dockerContainerRow));
-    const summary = dockerElement("summary", project);
-    const controls = dockerElement("span", "", "docker-stack-actions");
-    const pending = dockerPendingActions.has("project:" + project);
-    const deployed = members.filter(container => !container.oneOff);
-    for (const [action, label, target, unavailable] of [
-      ["start", "Start stack", deployed.find(container => ["created", "exited"].includes(container.state)), "No stopped containers to start"],
-      ["stop", "Stop stack", deployed.find(container => ["running", "restarting"].includes(container.state)), "No running containers to stop"],
-      ["redeploy", "Redeploy stack", members.find(container => container.stackRedeploy), "Stack redeploy requires matching Compose source files for every service"],
-    ]) {
-      const control = dockerElement("span");
-      control.title = target ? label : unavailable;
-      control.append(dockerButton(label, action, event => {
-        event.preventDefault();
-        performDockerAction(target, action + "-stack");
-      }, pending || !target));
-      controls.append(control);
-    }
-    summary.prepend(controls);
-    group.append(summary, rows);
-    fragment.append(group);
+    fragment.append(dockerStack(project, projects.get(project)));
   }
   if (standalone.length) {
     const section = dockerElement("section", "", "docker-project");
@@ -171,24 +178,49 @@ function toggleDockerStacks() {
   updateDockerStackToggle();
 }
 
+function dockerControlsActive() {
+  return $("#docker-containers").contains(document.activeElement) ||
+    $(".search-docker")?.contains(document.activeElement) ||
+    $("#docker-shell-picker").matches(":popover-open");
+}
+
 async function refreshDockerPage(force = false) {
   const page = $("#docker-page");
-  if (page.hidden || document.hidden) return;
-  const usingControls = () => $("#docker-containers").contains(document.activeElement) ||
-    $("#docker-shell-picker").matches(":popover-open");
-  if (dockerRefreshRunning || (!force && usingControls())) return;
+  if (settings.docker_enabled !== "true") {
+    dockerInventory = null;
+    dockerInventoryTime = 0;
+    dockerInventoryError = dockerActionMessage = "";
+    return;
+  }
+  if (!force && (!widgetTabFocused() || dockerControlsActive() ||
+      (page.hidden && searchPanel.hidden && dockerInventoryTime))) return;
+  if (dockerRefreshRunning) {
+    if (force) dockerRefreshQueued = true;
+    return;
+  }
   dockerRefreshRunning = true;
   const status = $("#docker-status");
-  if (!$("#docker-containers").hasChildNodes()) status.textContent = "Loading containers…";
-  const inventory = api("/api/docker/containers").then(containers => {
-    if (page.hidden || (!force && usingControls())) return;
-    renderDockerContainers(containers);
-    status.textContent = dockerActionMessage;
-  }).catch(error => { status.textContent = error.message.trim(); });
+  if (!page.hidden && !$("#docker-containers").hasChildNodes()) status.textContent = "Loading containers…";
+  if (force) renderDockerSearch();
   try {
-    await inventory;
+    const containers = await api("/api/docker/containers");
+    if (settings.docker_enabled !== "true") return;
+    dockerInventory = containers;
+    dockerInventoryError = "";
+    if (!force && dockerControlsActive()) return;
+    if (!page.hidden) renderDockerContainers(containers);
+    status.textContent = dockerActionMessage;
+  } catch (error) {
+    dockerInventoryError = error.message.trim();
+    status.textContent = dockerInventoryError;
   } finally {
     dockerRefreshRunning = false;
+    if (settings.docker_enabled === "true") dockerInventoryTime = Date.now();
+    if (force || !dockerControlsActive()) renderDockerSearch();
+    if (dockerRefreshQueued) {
+      dockerRefreshQueued = false;
+      refreshDockerPage(true);
+    }
   }
 }
 
@@ -415,4 +447,5 @@ function dockerSettingsPayload() {
 $("#docker-refresh").onclick = () => refreshDockerPage(true);
 window.addEventListener("hashchange", render);
 document.addEventListener("visibilitychange", () => refreshDockerPage());
+window.addEventListener("focus", () => refreshDockerPage());
 setInterval(refreshDockerPage, 10000);

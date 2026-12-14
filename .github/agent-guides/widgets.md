@@ -55,6 +55,10 @@
   widget-grid space. Tracearr summaries must omit bandwidth metrics; stream
   rows show the viewer, server, and played percentage as a shaded background.
   An empty Tracearr streams view displays no empty-state message.
+- Search includes widgets and shortcuts from enabled pages, even inside
+  collapsed sections. Share data and refresh timers across copies. Search cards
+  support operational controls without layout editing. Share Docker inventory
+  and pending actions with the Docker page while keeping stack expansion separate.
 - Docker stack redeploy takes the same project lock as container actions. Check
   every deployed service and replica against the same Compose source, prepare
   all images, and recheck mounts before recreating containers. Preserve replica
