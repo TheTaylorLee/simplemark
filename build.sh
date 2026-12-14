@@ -13,5 +13,4 @@ docker run --rm --name simplemark-test -p 2222:8090 \
     -v /var/run/docker.sock:/var/run/docker.sock \
     -v "/home/taylor/github/docker/stacks:/opt/stacks" \
     -v "/home/taylor/github/docker/stacks:/app/data/projects:ro" \
-    -v "/home/taylor/github/docker/stacks:/home/taylor/github/docker/stacks:ro" \
-    -e "DOCKER_STACKS=/opt/stacks:/app/data/projects" -e HOST_URL=https://simplemark.taylorlee.pro "$@" simplemark:test
+    -e "DOCKER_STACKS=/opt/stacks:/app/data/projects" "$@" simplemark:test

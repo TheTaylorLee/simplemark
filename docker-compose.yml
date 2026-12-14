@@ -12,6 +12,5 @@ services:
       - /home/taylor/github/docker/stacks:/opt/stacks:ro
       - /home/taylor/github/docker/stacks:/app/data/projects:ro
     environment:
-      - HOST_URL=https://simplemark.taylorlee.pro
-      - DOCKER_STACKS=/opt/stacks:/app/data/projects:/home/taylor/github/docker/stacks
+      - DOCKER_STACKS=/opt/stacks:/app/data/projects
     restart: unless-stopped
