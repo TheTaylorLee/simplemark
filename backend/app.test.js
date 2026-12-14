@@ -1417,3 +1417,60 @@ test("clicking page content clears search while clicks in search controls preser
   assert.equal(elements["#search"].value, "keep");
   assert.equal(timers.length, 0);
 });
+
+test("closing redeploy progress leaves service and stack jobs running", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "static", "docker.js"), "utf8");
+  const start = source.indexOf("function showDockerRedeployProgress(");
+  const end = source.indexOf("\nconst dockerShellPicker", start);
+  const elements = new Map();
+  const select = selector => {
+    if (!elements.has(selector)) elements.set(selector, new Element());
+    return elements.get(selector);
+  };
+  const dialog = select("#docker-redeploy-dialog");
+  dialog.showModal = () => { dialog.open = true; };
+  const log = select("#docker-redeploy-log");
+  log.scrollHeight = log.scrollTop = log.clientHeight = 0;
+  const requests = [];
+  const timers = [];
+  const context = {
+    $: select,
+    confirm: () => true,
+    dockerActionMessage: "",
+    dockerPendingActions: new Map(),
+    dockerProjectKey: container => container.project,
+    refreshDockerPage() {},
+    setTimeout: callback => timers.push(callback),
+    async api(path, options) {
+      requests.push(path);
+      return options?.method === "POST" ?
+        { id: "42", state: "running", progress: ["Checking existing mounts…"] } :
+        { id: "42", state: "completed", progress: ["Recreating containers…"] };
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end), context);
+
+  const container = { id: "container", name: "demo-web", project: "demo", service: "web" };
+  for (const action of ["redeploy", "redeploy-stack"]) {
+    const operation = context.performDockerAction(container, action);
+    await new Promise(setImmediate);
+    assert.equal(dialog.open, true);
+    assert.equal(log.textContent, "Checking existing mounts…");
+    assert.equal(select("#docker-redeploy-title").textContent,
+      action === "redeploy" ? "Redeploy demo/web" : "Redeploy demo");
+
+    dialog.open = false;
+    timers.shift()();
+    await operation;
+
+    assert.equal(dialog.open, false);
+    assert.equal(log.textContent, "Checking existing mounts…");
+    assert.deepEqual(requests.splice(0), [
+      "/api/docker/containers/container/" + action,
+      "/api/docker/jobs/42",
+    ]);
+    assert.equal(context.dockerPendingActions.size, 0);
+    assert.match(select("#docker-status").textContent, /Operation completed/);
+  }
+});

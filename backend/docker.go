@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -51,9 +52,9 @@ func dockerLogLines(settings Settings) int {
 }
 
 type dockerDeployment struct {
-	socket      string
-	projects    map[string]dockerProject
-	projectRoot string
+	socket       string
+	projects     map[string]dockerProject
+	projectRoots []string
 }
 
 var dockerNamePattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
@@ -66,16 +67,17 @@ func loadDockerDeployment() (dockerDeployment, error) {
 	if !filepath.IsAbs(config.socket) {
 		return config, errors.New("Configure an absolute Docker socket path")
 	}
-	config.projectRoot = strings.TrimSpace(os.Getenv("DOCKER_STACKS"))
+	roots := strings.TrimSpace(os.Getenv("DOCKER_STACKS"))
 	raw := strings.TrimSpace(os.Getenv("SIMPLEMARK_DOCKER_PROJECTS"))
-	if config.projectRoot == "" && filepath.IsAbs(raw) {
-		config.projectRoot, raw = raw, ""
+	config.projectRoots = filepath.SplitList(roots)
+	if roots == "" && filepath.IsAbs(raw) {
+		config.projectRoots, raw = []string{raw}, ""
 	}
-	if config.projectRoot != "" {
-		if !filepath.IsAbs(config.projectRoot) {
-			return config, errors.New("DOCKER_STACKS requires an absolute host directory")
+	for index, root := range config.projectRoots {
+		if !filepath.IsAbs(root) {
+			return config, errors.New("DOCKER_STACKS requires absolute directory paths")
 		}
-		config.projectRoot = filepath.Clean(config.projectRoot)
+		config.projectRoots[index] = filepath.Clean(root)
 	}
 	if raw != "" && !filepath.IsAbs(raw) {
 		if err := json.Unmarshal([]byte(raw), &config.projects); err != nil {
@@ -195,15 +197,16 @@ type dockerContainer struct {
 	Service          string `json:"service,omitempty"`
 	CPU              string `json:"cpu,omitempty"`
 	Memory           string `json:"memory,omitempty"`
+	StackRedeploy    bool   `json:"stackRedeploy,omitempty"`
 	Redeploy         bool   `json:"redeploy"`
 	WorkingDirectory string `json:"-"`
 	ConfigFiles      string `json:"-"`
-	OneOff           bool   `json:"-"`
+	OneOff           bool   `json:"oneOff,omitempty"`
 }
 
 func (config dockerDeployment) containers(ctx context.Context) ([]dockerContainer, error) {
 	raw, _, err := config.run(ctx, "", "container", "ls", "-a", "--no-trunc", "--format",
-		`{"id":{{json .ID}},"name":{{json .Names}},"image":{{json .Image}},"state":{{json .State}},"status":{{json .Status}},"project":{{json (.Label "com.docker.compose.project")}},"service":{{json (.Label "com.docker.compose.service")}},"oneOff":{{json (.Label "com.docker.compose.oneoff")}},"directory":{{json (.Label "com.docker.compose.project.working_dir")}},"files":{{json (.Label "com.docker.compose.project.config_files")}}}`)
+		`{"id":{{json .ID}},"name":{{json .Names}},"image":{{json .Image}},"state":{{json .State}},"status":{{json .Status}},"project":{{json (.Label "com.docker.compose.project")}},"service":{{json (.Label "com.docker.compose.service")}},"oneOffLabel":{{json (.Label "com.docker.compose.oneoff")}},"directory":{{json (.Label "com.docker.compose.project.working_dir")}},"files":{{json (.Label "com.docker.compose.project.config_files")}}}`)
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +217,7 @@ func (config dockerDeployment) containers(ctx context.Context) ([]dockerContaine
 			dockerContainer
 			Directory   string
 			Files       string
-			OneOffLabel string `json:"oneOff"`
+			OneOffLabel string `json:"oneOffLabel"`
 		}
 		if err := decoder.Decode(&row); err != nil {
 			if errors.Is(err, io.EOF) {
@@ -232,6 +235,25 @@ func (config dockerDeployment) containers(ctx context.Context) ([]dockerContaine
 	}
 	sort.Slice(containers, func(i, j int) bool { return containers[i].Name < containers[j].Name })
 	return containers, nil
+}
+
+func markDockerStackRedeploys(containers []dockerContainer) {
+	projects := make(map[string][]int)
+	for index, container := range containers {
+		if container.Project != "" && !container.OneOff {
+			projects[container.Project] = append(projects[container.Project], index)
+		}
+	}
+	for _, indices := range projects {
+		target := containers[indices[0]]
+		members := make([]dockerContainer, 0, len(indices))
+		for _, index := range indices {
+			members = append(members, containers[index])
+		}
+		if _, err := composeRedeployMembers(members, target, true); err == nil {
+			containers[indices[0]].StackRedeploy = true
+		}
+	}
 }
 
 func (config dockerDeployment) stats(ctx context.Context, containers []dockerContainer) {
@@ -265,9 +287,24 @@ func (config dockerDeployment) stats(ctx context.Context, containers []dockerCon
 }
 
 type dockerJob struct {
-	ID    string `json:"id"`
-	State string `json:"state"`
-	Error string `json:"error,omitempty"`
+	ID       string   `json:"id"`
+	State    string   `json:"state"`
+	Error    string   `json:"error,omitempty"`
+	Progress []string `json:"progress,omitempty"`
+}
+
+const maxDockerProgressEntries = 200
+
+func appendDockerJobProgress(id, message string) {
+	dockerOperations.Lock()
+	defer dockerOperations.Unlock()
+	job := dockerOperations.jobs[id]
+	if len(job.Progress) == maxDockerProgressEntries {
+		copy(job.Progress, job.Progress[1:])
+		job.Progress = job.Progress[:maxDockerProgressEntries-1]
+	}
+	job.Progress = append(job.Progress, message)
+	dockerOperations.jobs[id] = job
 }
 
 var dockerOperations = struct {
@@ -285,6 +322,37 @@ func dockerTargetKey(container dockerContainer) string {
 	return "container:" + container.ID
 }
 
+func (config dockerDeployment) changeDockerStackState(ctx context.Context, project, action string) error {
+	containers, err := config.containers(ctx)
+	if err != nil {
+		return errors.New("Could not list stack containers")
+	}
+	ids := dockerStackActionTargets(containers, project, action)
+	if len(ids) == 0 {
+		return errors.New("No stack containers are available to " + action)
+	}
+	if _, _, err := config.run(ctx, "", append([]string{"container", action, "--"}, ids...)...); err != nil {
+		return errors.New("Docker could not " + action + " every selected container. Check the refreshed stack state.")
+	}
+	return nil
+}
+
+func dockerStackActionTargets(containers []dockerContainer, project, action string) []string {
+	var ids []string
+	for _, container := range containers {
+		if container.Project != project || container.OneOff || !dockerIDPattern.MatchString(container.ID) {
+			continue
+		}
+		switch {
+		case action == "start" && (container.State == "created" || container.State == "exited"):
+			ids = append(ids, container.ID)
+		case action == "stop" && (container.State == "running" || container.State == "restarting"):
+			ids = append(ids, container.ID)
+		}
+	}
+	return ids
+}
+
 func runDockerAction(config dockerDeployment, target dockerContainer, action string) (dockerJob, bool) {
 	dockerOperations.Lock()
 	defer dockerOperations.Unlock()
@@ -294,36 +362,42 @@ func runDockerAction(config dockerDeployment, target dockerContainer, action str
 	}
 	dockerOperations.active[key] = true
 	dockerOperations.sequence++
-	job := dockerJob{ID: strconv.FormatUint(dockerOperations.sequence, 10), State: "running"}
-	dockerOperations.jobs[job.ID] = job
+	id := strconv.FormatUint(dockerOperations.sequence, 10)
+	job := dockerJob{ID: id, State: "running"}
+	dockerOperations.jobs[id] = job
 	go func() {
 		timeout := time.Minute
-		if action == "redeploy" {
+		if action == "redeploy" || action == "redeploy-stack" {
 			timeout = 15 * time.Minute
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
-		job.State = "completed"
 		var err error
-		if action == "redeploy" {
-			err = config.redeploy(ctx, target)
+		if action == "redeploy" || action == "redeploy-stack" {
+			err = config.redeploy(ctx, target, action == "redeploy-stack", func(message string) {
+				appendDockerJobProgress(id, message)
+			})
+		} else if action == "start-stack" || action == "stop-stack" {
+			err = config.changeDockerStackState(ctx, target.Project, strings.TrimSuffix(action, "-stack"))
 		} else if _, _, commandErr := config.run(ctx, "", "container", action, "--", target.ID); commandErr != nil {
 			err = errors.New("Docker could not " + action + " the container. Refresh its state and try again.")
 		}
-		if err != nil {
-			job.State, job.Error = "failed", err.Error()
-		}
 		dockerOperations.Lock()
 		defer dockerOperations.Unlock()
+		finished := dockerOperations.jobs[id]
+		finished.State = "completed"
+		if err != nil {
+			finished.State, finished.Error = "failed", err.Error()
+		}
 		delete(dockerOperations.active, key)
-		dockerOperations.jobs[job.ID] = job
-		dockerOperations.order = append(dockerOperations.order, job.ID)
+		dockerOperations.jobs[id] = finished
+		dockerOperations.order = append(dockerOperations.order, id)
 		if len(dockerOperations.order) > 100 {
 			delete(dockerOperations.jobs, dockerOperations.order[0])
 			dockerOperations.order = dockerOperations.order[1:]
 		}
 	}()
-	return dockerOperations.jobs[job.ID], true
+	return job, true
 }
 
 func dockerHandler(w http.ResponseWriter, r *http.Request) {
@@ -361,11 +435,13 @@ func dockerHandler(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Local Docker Engine is unavailable", http.StatusServiceUnavailable)
 			return
 		}
+		markDockerStackRedeploys(containers)
 		config.stats(ctx, containers)
 		jsonOut(w, http.StatusOK, containers)
 	case r.Method == http.MethodGet && len(parts) == 2 && parts[0] == "jobs":
 		dockerOperations.Lock()
 		job, ok := dockerOperations.jobs[parts[1]]
+		job.Progress = slices.Clone(job.Progress)
 		dockerOperations.Unlock()
 		if !ok {
 			http.NotFound(w, r)
@@ -398,10 +474,21 @@ func (config dockerDeployment) containerRequest(ctx context.Context, w http.Resp
 			jsonOut(w, http.StatusOK, map[string]string{"logs": logs})
 			return
 		}
-		if r.Method != http.MethodPost || (action != "start" && action != "stop" && action != "restart" && action != "redeploy") {
+		if r.Method != http.MethodPost {
 			break
 		}
-		if action == "redeploy" && !target.Redeploy {
+		switch action {
+		case "start", "stop", "restart", "redeploy", "redeploy-stack":
+		case "start-stack", "stop-stack":
+			if target.OneOff || !dockerNamePattern.MatchString(target.Project) {
+				http.Error(w, "This operation requires a Compose stack", http.StatusConflict)
+				return
+			}
+		default:
+			http.NotFound(w, r)
+			return
+		}
+		if (action == "redeploy" || action == "redeploy-stack") && !target.Redeploy {
 			http.Error(w, "This operation is unavailable for the selected container", http.StatusConflict)
 			return
 		}

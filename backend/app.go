@@ -417,7 +417,7 @@ func main() {
 	}()
 	port := env("PORT", "8090")
 	log.Printf("Simplemark listening on http://0.0.0.0:%s", port)
-	log.Fatal(http.ListenAndServe("0.0.0.0:"+port, backupMiddleware(authenticationMiddleware(mux))))
+	log.Fatal(http.ListenAndServe("0.0.0.0:"+port, withDockerTerminal(backupMiddleware(authenticationMiddleware(mux)))))
 }
 
 func dbPageHandler(w http.ResponseWriter, r *http.Request) {

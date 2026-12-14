@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Simplemark</title>
   <link id="page-icon" rel="icon" href="/static/default-icon.svg?v=2">
-  <link rel="stylesheet" href="/static/app.css?v=53">
+  <link rel="stylesheet" href="/static/app.css?v=57">
 </head>
 <body>
   <header class="topbar">
@@ -54,8 +54,8 @@
     <aside id="docker-left-widget-panel" class="widget-area" aria-label="Left Docker widgets">
       <div id="docker-left-widget-list"></div>
     </aside>
-    <section class="dashboard-panel docker-containers-panel" aria-labelledby="docker-containers-heading">
-      <div class="docker-heading"><h1 id="docker-containers-heading">Containers</h1><button id="docker-refresh" type="button">Refresh</button></div>
+    <section class="dashboard-panel docker-containers-panel" aria-label="Containers">
+      <div class="docker-heading"><button id="docker-refresh" type="button">Refresh</button></div>
       <p id="docker-status" role="status"></p>
       <div id="docker-containers" tabindex="0" role="region" aria-label="Container list"></div>
     </section>
@@ -70,6 +70,39 @@
         <button autofocus>Close</button>
       </div>
       <pre id="docker-log-content" tabindex="0" aria-label="Container log entries"></pre>
+    </form>
+  </dialog>
+  <dialog id="docker-redeploy-dialog" aria-labelledby="docker-redeploy-title">
+    <form method="dialog">
+      <div class="docker-log-heading">
+        <h2 id="docker-redeploy-title">Redeploy progress</h2>
+        <button autofocus>Close</button>
+      </div>
+      <pre id="docker-redeploy-log" tabindex="0" aria-label="Redeploy log"></pre>
+      <p id="docker-redeploy-status" role="status"></p>
+    </form>
+  </dialog>
+  <div id="docker-shell-picker" class="context-menu" popover aria-label="Choose a shell">
+    <button type="button" data-shell="/bin/sh" autofocus>sh</button>
+    <button type="button" data-shell="/bin/bash">bash</button>
+    <button type="button" data-shell="/bin/ash">ash</button>
+    <button type="button" data-shell="/bin/zsh">zsh</button>
+    <button type="button" id="docker-custom-shell-button" aria-expanded="false" aria-controls="docker-custom-shell">Custom shell…</button>
+    <form id="docker-custom-shell" hidden>
+      <label>Shell executable <input name="shell" placeholder="/usr/bin/fish" maxlength="256" required></label>
+      <button type="submit">Open terminal</button>
+    </form>
+  </div>
+  <dialog id="docker-terminal-dialog" aria-labelledby="docker-terminal-title">
+    <div class="docker-log-heading">
+      <h2 id="docker-terminal-title">Container terminal</h2>
+      <form method="dialog"><button>Close</button></form>
+    </div>
+    <pre id="docker-terminal-output" tabindex="0" aria-label="Terminal output"></pre>
+    <p id="docker-terminal-status" role="status"></p>
+    <form id="docker-terminal-input">
+      <input name="command" aria-label="Shell command" autocomplete="off" spellcheck="false" maxlength="4095" disabled>
+      <button type="submit" disabled>Send</button>
     </form>
   </dialog>
   <main id="dashboard-shell">
@@ -391,6 +424,6 @@
   </button>
   <script src="/static/password-peek.js?v=1"></script>
   <script src="/static/app.js?v=50"></script>
-  <script src="/static/docker.js?v=8"></script>
+  <script src="/static/docker.js?v=11"></script>
 </body>
 </html>

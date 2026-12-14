@@ -1093,7 +1093,7 @@ body.widget-dragging .widget-area:not([hidden]) > div > .widget-column:empty {
   min-height: 0;
 }
 .docker-containers-panel > :not(#docker-containers) { flex-shrink: 0; }
-.docker-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.docker-heading { display: flex; justify-content: flex-end; }
 #docker-status { margin: 8px 0; overflow-wrap: anywhere; }
 #docker-containers {
   display: grid;
@@ -1104,6 +1104,9 @@ body.widget-dragging .widget-area:not([hidden]) > div > .widget-column:empty {
   scrollbar-width: none;
 }
 .docker-project summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+.docker-project summary { min-height: 28px; line-height: 28px; }
+.docker-stack-actions { float: right; display: flex; gap: 4px; margin-inline-start: 8px; }
+.docker-stack-actions button:disabled { pointer-events: none; }
 .docker-rows { list-style: none; margin: 8px 0 0; padding: 0; }
 .docker-row {
   display: grid;
@@ -1141,13 +1144,13 @@ body.widget-dragging .widget-area:not([hidden]) > div > .widget-column:empty {
 }
 .docker-action-button .action-icon { width: 16px; height: 16px; }
 .docker-actions .docker-action-button:disabled { pointer-events: none; }
-#docker-log-dialog {
+#docker-log-dialog, #docker-redeploy-dialog {
   width: min(94vw, 1440px);
   max-width: none;
   height: 88dvh;
   max-height: none;
 }
-#docker-log-dialog form {
+#docker-log-dialog form, #docker-redeploy-dialog form {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
   height: 100%;
@@ -1156,7 +1159,7 @@ body.widget-dragging .widget-area:not([hidden]) > div > .widget-column:empty {
 .docker-log-heading { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
 .docker-log-heading h2 { min-width: 0; overflow-wrap: anywhere; }
 .docker-log-heading button { flex: none; }
-#docker-log-content {
+#docker-log-content, #docker-redeploy-log {
   min-height: 0;
   margin: 0;
   padding: 12px;
@@ -1167,6 +1170,37 @@ body.widget-dragging .widget-area:not([hidden]) > div > .widget-column:empty {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+#docker-redeploy-dialog { width: min(94vw, 840px); height: min(80dvh, 560px); }
+#docker-redeploy-dialog form { grid-template-rows: auto minmax(0, 1fr) auto; }
+#docker-redeploy-status { margin: 0; }
+#docker-shell-picker {
+  inset: auto;
+  margin: 0;
+  color: var(--primary-text);
+  max-height: calc(100dvh - 16px);
+  overflow: auto;
+}
+#docker-custom-shell { padding: 5px; }
+#docker-custom-shell input { display: block; width: 100%; }
+#docker-terminal-dialog[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  gap: 8px;
+  width: min(90vw, 1000px);
+  height: min(80dvh, 720px);
+}
+#docker-terminal-output {
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid rgba(255,255,255,.15);
+  border-radius: 8px;
+  background: rgba(0,0,0,.24);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#docker-terminal-status { margin: 0; }
+#docker-terminal-input { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
 @container docker-containers (max-width: 500px) {
   .docker-row { grid-template-columns: minmax(0, 1fr) auto; }
   .docker-container-name { grid-column: 1 / -1; }

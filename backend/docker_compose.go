@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -86,33 +87,44 @@ func (config dockerDeployment) composeProject(target dockerContainer) (dockerPro
 	if project, ok := config.projects[target.Project]; ok {
 		return project, target.WorkingDirectory == project.Directory && target.ConfigFiles == strings.Join(project.Files, ",")
 	}
-	root := config.projectRoot
-	if root == "" || !filepath.IsAbs(target.WorkingDirectory) || target.ConfigFiles == "" ||
-		!composePathWithin(root, target.WorkingDirectory) {
-		return dockerProject{}, false
-	}
-	resolvedRoot, err := filepath.EvalSymlinks(root)
-	if err != nil {
+	if !filepath.IsAbs(target.WorkingDirectory) || target.ConfigFiles == "" {
 		return dockerProject{}, false
 	}
 	project := dockerProject{Directory: target.WorkingDirectory, Files: strings.Split(target.ConfigFiles, ",")}
+	for _, root := range config.projectRoots {
+		if composeProjectWithin(root, project) {
+			return project, true
+		}
+	}
+	return dockerProject{}, false
+}
+
+func composeProjectWithin(root string, project dockerProject) bool {
+	if !composePathWithin(root, project.Directory) {
+		return false
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return false
+	}
 	for index, path := range append([]string{project.Directory}, project.Files...) {
 		if !filepath.IsAbs(path) || !composePathWithin(root, path) {
-			return dockerProject{}, false
+			return false
 		}
 		resolved, err := filepath.EvalSymlinks(path)
 		if err != nil || !composePathWithin(resolvedRoot, resolved) {
-			return dockerProject{}, false
+			return false
 		}
 		info, err := os.Stat(resolved)
 		if err != nil || (index == 0 && !info.IsDir()) || (index != 0 && !info.Mode().IsRegular()) {
-			return dockerProject{}, false
+			return false
 		}
 	}
-	return project, true
+	return true
 }
 
-func (config dockerDeployment) redeploy(ctx context.Context, target dockerContainer) error {
+func (config dockerDeployment) redeploy(ctx context.Context, target dockerContainer, stack bool, report func(string)) error {
+	report("Reading the Compose configuration…")
 	project, ok := config.composeProject(target)
 	if !ok {
 		return errors.New("Configured Compose source is unavailable")
@@ -133,86 +145,137 @@ func (config dockerDeployment) redeploy(ctx context.Context, target dockerContai
 	if err != nil || json.Unmarshal(raw, &model) != nil {
 		return errors.New("Could not resolve the configured Compose project")
 	}
-	service, exists := model.Services[target.Service]
-	if !exists {
-		return errors.New("The service is missing from the configured Compose project")
-	}
-	replicas, err := config.redeployTargets(ctx, target, model, service, nil)
+	report("Checking existing containers and mounts…")
+	replicas, err := config.redeployTargets(ctx, target, model, stack, nil)
 	if err != nil {
 		return err
 	}
-	build := len(service.Build) != 0 && string(service.Build) != "null"
-	if build {
-		_, _, err = config.run(ctx, project.Directory, composeArgs("build", "--pull", "--", target.Service)...)
-	} else {
-		if service.Image == "" {
-			return errors.New("The Compose service has no image")
+	names := slices.Sorted(maps.Keys(replicas))
+	for _, name := range names {
+		if err := config.prepareComposeImage(ctx, project.Directory, name, model.Services[name], composeArgs, report); err != nil {
+			return err
 		}
-		_, _, err = config.run(ctx, project.Directory, composeArgs("pull", "--policy", "always", "--", target.Service)...)
 	}
-	if err != nil {
-		return errors.New("Image preparation failed. Existing containers were left in place.")
+	report("Checking volumes on the prepared images…")
+	prepared := make(map[string]map[string]json.RawMessage)
+	for _, name := range names {
+		image := model.Services[name].Image
+		if image == "" {
+			image = target.Project + "-" + name
+		}
+		volumes, err := config.composeImageVolumes(ctx, image)
+		if err != nil {
+			return err
+		}
+		prepared[name] = volumes
 	}
+	report("Rechecking the Compose configuration, containers, and mounts…")
 	currentModel, _, err := config.run(ctx, project.Directory, composeArgs("config", "--format", "json")...)
 	if err != nil || strings.TrimSpace(string(currentModel)) != strings.TrimSpace(string(raw)) {
 		return errors.New("Compose configuration changed while preparing the image. Try again.")
 	}
-	image := service.Image
-	if image == "" {
-		image = target.Project + "-" + target.Service
-	}
-	imageData, _, err := config.run(ctx, "", "image", "inspect", "--format", "{{json .Config.Volumes}}", "--", image)
-	imageVolumes := make(map[string]json.RawMessage)
-	if err != nil || json.Unmarshal(imageData, &imageVolumes) != nil {
-		return errors.New("Could not verify volumes on the prepared image")
-	}
-	if imageVolumes == nil {
-		imageVolumes = make(map[string]json.RawMessage)
-	}
-	currentReplicas, err := config.redeployTargets(ctx, target, model, service, imageVolumes)
+	current, err := config.redeployTargets(ctx, target, model, stack, prepared)
 	if err != nil {
 		return err
 	}
-	if !slices.Equal(replicas, currentReplicas) {
-		return errors.New("The service changed while preparing the image. Refresh and try again.")
+	if !maps.EqualFunc(replicas, current, slices.Equal[[]string, string]) {
+		return errors.New("Compose containers changed while preparing images. Refresh and try again.")
 	}
-	_, _, err = config.run(ctx, project.Directory, composeArgs("up", "-d", "--no-deps", "--force-recreate",
-		"--no-build", "--pull", "never", "--scale", target.Service+"="+strconv.Itoa(len(replicas)), "--", target.Service)...)
-	if err != nil {
-		return errors.New("Compose could not finish redeploying the service. Check the refreshed container state and recent logs.")
+	up := []string{"up", "-d", "--no-deps", "--force-recreate", "--no-build", "--pull", "never"}
+	for _, name := range names {
+		up = append(up, "--scale", name+"="+strconv.Itoa(len(replicas[name])))
+	}
+	up = append(up, "--")
+	up = append(up, names...)
+	report("Recreating containers and starting services…")
+	if _, _, err := config.run(ctx, project.Directory, composeArgs(up...)...); err != nil {
+		return errors.New("Compose could not finish redeploying. Check the refreshed container state and recent logs.")
 	}
 	return nil
 }
 
-func (config dockerDeployment) redeployTargets(ctx context.Context, target dockerContainer, model composeModel, service composeService, imageVolumes map[string]json.RawMessage) ([]string, error) {
-	containers, err := config.containers(ctx)
-	if err != nil {
-		return nil, errors.New("Could not recheck the Compose service")
+func (config dockerDeployment) prepareComposeImage(ctx context.Context, directory, name string, service composeService, composeArgs func(...string) []string, report func(string)) error {
+	var err error
+	build := len(service.Build) != 0 && string(service.Build) != "null"
+	if build {
+		report("Building image for " + name + "…")
+		_, _, err = config.run(ctx, directory, composeArgs("build", "--pull", "--", name)...)
+	} else {
+		if service.Image == "" {
+			return errors.New("The Compose service has no image")
+		}
+		report("Pulling image for " + name + "…")
+		_, _, err = config.run(ctx, directory, composeArgs("pull", "--policy", "always", "--", name)...)
 	}
-	var ids []string
+	if err != nil {
+		return errors.New("Image preparation failed. Existing containers were left in place.")
+	}
+	return nil
+}
+
+func (config dockerDeployment) composeImageVolumes(ctx context.Context, image string) (map[string]json.RawMessage, error) {
+	imageData, _, err := config.run(ctx, "", "image", "inspect", "--format", "{{json .Config.Volumes}}", "--", image)
+	imageVolumes := make(map[string]json.RawMessage)
+	if err != nil || json.Unmarshal(imageData, &imageVolumes) != nil {
+		return nil, errors.New("Could not verify volumes on the prepared image")
+	}
+	if imageVolumes == nil {
+		imageVolumes = make(map[string]json.RawMessage)
+	}
+	return imageVolumes, nil
+}
+
+func composeRedeployMembers(containers []dockerContainer, target dockerContainer, stack bool) (map[string][]string, error) {
+	replicas := make(map[string][]string)
 	found := false
 	for _, member := range containers {
-		if member.OneOff || member.Project != target.Project || member.Service != target.Service {
+		if member.OneOff || member.Project != target.Project || (!stack && member.Service != target.Service) {
 			continue
 		}
-		if !member.Redeploy || !dockerIDPattern.MatchString(member.ID) {
-			return nil, errors.New("A service replica’s Compose source does not match")
+		if !member.Redeploy || !dockerIDPattern.MatchString(member.ID) ||
+			member.WorkingDirectory != target.WorkingDirectory || member.ConfigFiles != target.ConfigFiles {
+			return nil, errors.New("A container’s Compose source does not match")
 		}
 		found = found || member.ID == target.ID
-		ids = append(ids, member.ID)
+		replicas[member.Service] = append(replicas[member.Service], member.ID)
 	}
 	if !found {
 		return nil, errors.New("The selected container changed. Refresh and try again.")
 	}
-	data, _, err := config.run(ctx, "", append([]string{"container", "inspect", "--"}, ids...)...)
-	var inspected []dockerInspection
-	if err != nil || json.Unmarshal(data, &inspected) != nil || len(inspected) != len(ids) {
-		return nil, errors.New("Could not inspect every service replica")
+	for _, ids := range replicas {
+		slices.Sort(ids)
 	}
-	for _, container := range inspected {
-		if !composeMountsPreserved(model, service, container, imageVolumes) {
-			return nil, errors.New("Redeploy blocked because the Compose definition cannot preserve all existing mounts")
+	return replicas, nil
+}
+
+func (config dockerDeployment) redeployTargets(ctx context.Context, target dockerContainer, model composeModel, stack bool, prepared map[string]map[string]json.RawMessage) (map[string][]string, error) {
+	containers, err := config.containers(ctx)
+	if err != nil {
+		return nil, errors.New("Could not recheck the Compose containers")
+	}
+	replicas, err := composeRedeployMembers(containers, target, stack)
+	if err != nil {
+		return nil, err
+	}
+	for name, ids := range replicas {
+		service, exists := model.Services[name]
+		if !exists {
+			return nil, errors.New("A deployed service is missing from the configured Compose project")
+		}
+		volumes, ready := prepared[name]
+		if prepared != nil && !ready {
+			return nil, errors.New("Compose services changed while preparing images. Refresh and try again.")
+		}
+		data, _, err := config.run(ctx, "", append([]string{"container", "inspect", "--"}, ids...)...)
+		var inspected []dockerInspection
+		if err != nil || json.Unmarshal(data, &inspected) != nil || len(inspected) != len(ids) {
+			return nil, errors.New("Could not inspect every service replica")
+		}
+		for _, container := range inspected {
+			if !composeMountsPreserved(model, service, container, volumes) {
+				return nil, errors.New("Redeploy blocked because the Compose definition cannot preserve all existing mounts")
+			}
 		}
 	}
-	return ids, nil
+	return replicas, nil
 }

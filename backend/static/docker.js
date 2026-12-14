@@ -16,6 +16,7 @@ const dockerActionIcons = {
   stop: "M6 6h12v12H6z",
   restart: "M20 7v5h-5m5 0a8 8 0 1 1-2.3-5.7L20 9",
   redeploy: "M4 11V6l8-4 8 4v5m-16-5 8 4 8-4M12 10v5m-5 2 5 5 5-5m-5 5v-7",
+  terminal: "M3 5h18v14H3zM6 9l3 3-3 3m6 0h5",
   logs: "M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6",
 };
 
@@ -63,6 +64,14 @@ function dockerContainerRow(container) {
     control.appendChild(button);
     actions.append(control);
   }
+  const terminal = dockerButton("Terminal", "terminal", event => {
+    event.preventDefault();
+    showDockerShellPicker(container, event.currentTarget);
+  }, container.state !== "running");
+  terminal.setAttribute("popovertarget", "docker-shell-picker");
+  terminal.setAttribute("aria-controls", "docker-shell-picker");
+  terminal.setAttribute("aria-expanded", "false");
+  actions.append(terminal);
   actions.append(dockerButton("Logs", "logs", () => showDockerLogs(container)));
   row.append(summary, status, actions);
   return row;
@@ -92,8 +101,27 @@ function renderDockerContainers(containers) {
       updateDockerStackToggle();
     };
     const rows = dockerElement("ul", "", "docker-rows");
-    rows.append(...projects.get(project).map(dockerContainerRow));
-    group.append(dockerElement("summary", project), rows);
+    const members = projects.get(project);
+    rows.append(...members.map(dockerContainerRow));
+    const summary = dockerElement("summary", project);
+    const controls = dockerElement("span", "", "docker-stack-actions");
+    const pending = dockerPendingActions.has("project:" + project);
+    const deployed = members.filter(container => !container.oneOff);
+    for (const [action, label, target, unavailable] of [
+      ["start", "Start stack", deployed.find(container => ["created", "exited"].includes(container.state)), "No stopped containers to start"],
+      ["stop", "Stop stack", deployed.find(container => ["running", "restarting"].includes(container.state)), "No running containers to stop"],
+      ["redeploy", "Redeploy stack", members.find(container => container.stackRedeploy), "Stack redeploy requires matching Compose source files for every service"],
+    ]) {
+      const control = dockerElement("span");
+      control.title = target ? label : unavailable;
+      control.append(dockerButton(label, action, event => {
+        event.preventDefault();
+        performDockerAction(target, action + "-stack");
+      }, pending || !target));
+      controls.append(control);
+    }
+    summary.prepend(controls);
+    group.append(summary, rows);
     fragment.append(group);
   }
   if (standalone.length) {
@@ -104,6 +132,7 @@ function renderDockerContainers(containers) {
     fragment.append(section);
   }
   if (!containers.length) fragment.append(dockerElement("p", "No containers found."));
+  $("#docker-shell-picker").hidePopover();
   list.replaceChildren(fragment);
   updateDockerStackToggle();
 }
@@ -145,12 +174,14 @@ function toggleDockerStacks() {
 async function refreshDockerPage(force = false) {
   const page = $("#docker-page");
   if (page.hidden || document.hidden) return;
-  if (dockerRefreshRunning || (!force && $("#docker-containers").contains(document.activeElement))) return;
+  const usingControls = () => $("#docker-containers").contains(document.activeElement) ||
+    $("#docker-shell-picker").matches(":popover-open");
+  if (dockerRefreshRunning || (!force && usingControls())) return;
   dockerRefreshRunning = true;
   const status = $("#docker-status");
   if (!$("#docker-containers").hasChildNodes()) status.textContent = "Loading containers…";
   const inventory = api("/api/docker/containers").then(containers => {
-    if (page.hidden || (!force && $("#docker-containers").contains(document.activeElement))) return;
+    if (page.hidden || (!force && usingControls())) return;
     renderDockerContainers(containers);
     status.textContent = dockerActionMessage;
   }).catch(error => { status.textContent = error.message.trim(); });
@@ -161,29 +192,181 @@ async function refreshDockerPage(force = false) {
   }
 }
 
+function showDockerRedeployProgress(name) {
+  const dialog = $("#docker-redeploy-dialog");
+  const log = $("#docker-redeploy-log");
+  const status = $("#docker-redeploy-status");
+  const request = Symbol();
+  dialog.redeployRequest = request;
+  $("#docker-redeploy-title").textContent = "Redeploy " + name;
+  log.textContent = "Requesting redeploy…";
+  status.textContent = "Closing this window leaves the redeploy running.";
+  dialog.showModal();
+
+  return (job, message) => {
+    if (!dialog.open || dialog.redeployRequest !== request) return;
+    const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight <= 4;
+    const lines = job?.progress || [];
+    const text = lines.length ? lines.join("\n") : "Requesting redeploy…";
+    if (log.textContent !== text) {
+      log.textContent = text;
+      if (atBottom) log.scrollTop = log.scrollHeight;
+    }
+    if (message) status.textContent = message;
+  };
+}
+
 async function performDockerAction(container, action) {
   const key = dockerProjectKey(container);
   if (dockerPendingActions.has(key)) return;
   if (action === "redeploy" && !confirm("Redeploy " + container.project + "/" + container.service + "? All replicas of this service will be recreated.")) return;
+  const stack = action.endsWith("-stack");
+  if (action === "redeploy-stack" && !confirm("Redeploy the " + container.project + " stack? All deployed services will be recreated.")) return;
+  const name = stack ? container.project : container.name;
+  const updateProgress = action === "redeploy-stack" || action === "redeploy" ?
+    showDockerRedeployProgress(stack ? name : container.project + "/" + container.service) : null;
   dockerPendingActions.set(key, true);
-  dockerActionMessage = action + " requested for " + container.name + "…";
+  const actionLabel = stack ? "Stack " + action.slice(0, -6) : action;
+  dockerActionMessage = actionLabel + " requested for " + name + "…";
   $("#docker-status").textContent = dockerActionMessage;
   refreshDockerPage(true);
+  let job;
   try {
-    let job = await api("/api/docker/containers/" + container.id + "/" + action, { method: "POST" });
+    job = await api("/api/docker/containers/" + container.id + "/" + action, { method: "POST" });
     while (job.state === "running") {
+      updateProgress?.(job);
       await new Promise(resolve => setTimeout(resolve, 1200));
       job = await api("/api/docker/jobs/" + job.id);
     }
-    dockerActionMessage = job.error || "Operation completed for " + container.name + ".";
+    dockerActionMessage = job.error || "Operation completed for " + name + ".";
+    updateProgress?.(job, job.error ? "Redeploy failed. " + job.error : "Redeploy completed.");
   } catch (error) {
     dockerActionMessage = error.message.trim();
+    updateProgress?.(job, (job ? "Could not read redeploy progress. " : "Could not start redeploy. ") + dockerActionMessage);
   } finally {
     dockerPendingActions.delete(key);
     $("#docker-status").textContent = dockerActionMessage;
     refreshDockerPage(true);
   }
 }
+
+const dockerShellPicker = $("#docker-shell-picker");
+const dockerCustomShell = $("#docker-custom-shell");
+const dockerCustomShellButton = $("#docker-custom-shell-button");
+const dockerTerminalDialog = $("#docker-terminal-dialog");
+const dockerTerminalForm = $("#docker-terminal-input");
+let dockerTerminalSocket;
+
+function showDockerShellPicker(container, button) {
+  if (dockerShellPicker.matches(":popover-open")) {
+    const sameButton = dockerShellPicker.trigger === button;
+    dockerShellPicker.trigger.setAttribute("aria-expanded", "false");
+    dockerShellPicker.hidePopover();
+    if (sameButton) return;
+  }
+  dockerShellPicker.container = container;
+  dockerShellPicker.trigger = button;
+  dockerCustomShell.hidden = true;
+  dockerCustomShell.reset();
+  dockerCustomShell.elements.shell.setCustomValidity("");
+  dockerCustomShellButton.setAttribute("aria-expanded", "false");
+  dockerShellPicker.showPopover({ source: button });
+  button.setAttribute("aria-expanded", "true");
+  const rect = button.getBoundingClientRect();
+  const left = Math.max(8, Math.min(rect.left, innerWidth - dockerShellPicker.offsetWidth - 8));
+  const top = Math.max(8, Math.min(rect.bottom + 4, innerHeight - dockerShellPicker.offsetHeight - 8));
+  dockerShellPicker.style.left = left + "px";
+  dockerShellPicker.style.top = top + "px";
+}
+
+dockerShellPicker.addEventListener("toggle", event => {
+  if (event.newState === "closed") {
+    dockerShellPicker.trigger?.setAttribute("aria-expanded", "false");
+  }
+});
+dockerShellPicker.addEventListener("click", event => {
+  if (event.target.dataset.shell) openDockerTerminal(event.target.dataset.shell);
+});
+dockerCustomShellButton.onclick = () => {
+  dockerCustomShell.hidden = false;
+  dockerCustomShellButton.setAttribute("aria-expanded", "true");
+  const top = Math.max(8, Math.min(dockerShellPicker.offsetTop, innerHeight - dockerShellPicker.offsetHeight - 8));
+  dockerShellPicker.style.top = top + "px";
+  dockerCustomShell.elements.shell.focus();
+};
+dockerCustomShell.onsubmit = event => {
+  event.preventDefault();
+  const field = dockerCustomShell.elements.shell;
+  const shell = field.value.trim();
+  if (!/^\/?([a-zA-Z0-9_.][a-zA-Z0-9_.-]*\/)*[a-zA-Z0-9_][a-zA-Z0-9_.-]*$/.test(shell)) {
+    field.setCustomValidity("Enter a shell executable name or path.");
+    field.reportValidity();
+    return;
+  }
+  openDockerTerminal(shell);
+};
+dockerCustomShell.elements.shell.oninput = event => event.target.setCustomValidity("");
+
+function openDockerTerminal(shell) {
+  const container = dockerShellPicker.container;
+  dockerShellPicker.hidePopover();
+  dockerTerminalSocket?.close();
+  $("#docker-terminal-title").textContent = container.name + " · " + shell;
+  const output = $("#docker-terminal-output");
+  const status = $("#docker-terminal-status");
+  const input = dockerTerminalForm.elements.command;
+  const send = dockerTerminalForm.querySelector("button");
+  const history = document.createTextNode("");
+  output.replaceChildren(history);
+  input.value = "";
+  input.disabled = send.disabled = true;
+  status.textContent = "Connecting…";
+  dockerTerminalDialog.showModal();
+
+  const url = new URL("/api/docker/containers/" + container.id + "/terminal", location.href);
+  url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+  url.searchParams.set("shell", shell);
+  const socket = new WebSocket(url);
+  dockerTerminalSocket = socket;
+  socket.binaryType = "arraybuffer";
+  const decoder = new TextDecoder();
+  let failed = false;
+  const append = text => {
+    history.appendData(text);
+    if (history.length > 200000) history.deleteData(0, history.length - 200000);
+    output.scrollTop = output.scrollHeight;
+  };
+  socket.onopen = () => {
+    if (dockerTerminalSocket !== socket) return;
+    status.textContent = "Connected";
+    input.disabled = send.disabled = false;
+    input.focus();
+  };
+  socket.onmessage = event => {
+    if (dockerTerminalSocket === socket) append(decoder.decode(event.data, { stream: true }));
+  };
+  socket.onerror = () => { failed = true; };
+  socket.onclose = () => {
+    if (dockerTerminalSocket !== socket) return;
+    append(decoder.decode());
+    input.disabled = send.disabled = true;
+    status.textContent = failed ? "Terminal connection failed." : "Shell disconnected.";
+  };
+  dockerTerminalForm.onsubmit = event => {
+    event.preventDefault();
+    if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > 65536) return;
+    append("> " + input.value + "\n");
+    socket.send(input.value + "\n");
+    input.value = "";
+  };
+}
+
+dockerTerminalDialog.addEventListener("close", () => {
+  if (!dockerTerminalDialog.open) {
+    dockerTerminalSocket?.close();
+    dockerTerminalSocket = undefined;
+  }
+});
 
 async function showDockerLogs(container) {
   const dialog = $("#docker-log-dialog");
