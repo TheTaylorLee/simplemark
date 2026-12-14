@@ -5,14 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sign in · Simplemark</title>
   <link rel="icon" href="/static/default-icon.svg?v=2">
-  <link rel="stylesheet" href="/static/app.css?v=17">
+  <link rel="stylesheet" href="/static/app.css?v=64">
 </head>
-<body class="login-page" style="--page-color:{{.PageColor}};--glass:{{.GlassColor}};--glass-blur:{{.GlassBlur}}px;--bookmark-text:{{.BookmarkText}}">
+<body class="login-page" style="--page-color:{{.PageColor}}">
   {{if .BackgroundURL}}
   <img class="login-wallpaper" src="{{.BackgroundURL}}" alt="" aria-hidden="true" style="opacity:{{.BackgroundOpacity}};filter:brightness({{.WallpaperBrightness}})">
   {{end}}
   <main class="login-container">
-    <form class="login-card{{if not .GlassEnabled}} no-glass{{end}}" method="post" action="{{if .Setup}}/setup{{else}}/login{{end}}">
+    <form class="login-card" method="post" action="{{if .Setup}}/setup{{else}}/login{{end}}">
       <h1>Simplemark</h1>
       <p>{{if .Setup}}Create a username and password to protect this instance.{{else}}Sign in to continue.{{end}}</p>
       {{if .Error}}<p class="login-error" role="alert">{{.Error}}</p>{{end}}

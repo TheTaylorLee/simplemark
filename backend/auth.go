@@ -57,10 +57,6 @@ type loginPageData struct {
 	BackgroundOpacity   string
 	WallpaperBrightness string
 	PageColor           string
-	GlassColor          string
-	GlassBlur           string
-	BookmarkText        string
-	GlassEnabled        bool
 	Error               string
 	Username            string
 	Setup               bool
@@ -411,18 +407,11 @@ func writeAuthenticationPage(w http.ResponseWriter, status int, message, usernam
 	if settings["background_mode"] == "image" && backgroundName != "" && filepath.Base(backgroundName) == backgroundName {
 		backgroundURL = (&url.URL{Path: "/backgrounds/" + backgroundName}).String()
 	}
-	glassColor := safeLoginColor(settings["glass_color"], "#1f2937")
-	red, green, blue := hexColorRGB(glassColor)
-	glassOpacity := clampedSetting(settings["glass_opacity"], 55, 0, 100)
 	data := loginPageData{
 		BackgroundURL:       backgroundURL,
 		BackgroundOpacity:   fmt.Sprintf("%.2f", float64(clampedSetting(settings["background_opacity"], 100, 0, 100))/100),
 		WallpaperBrightness: fmt.Sprintf("%.2f", float64(clampedSetting(settings["wallpaper_brightness"], 100, 0, 200))/100),
 		PageColor:           safeLoginColor(settings["background_color"], "#111827"),
-		GlassColor:          fmt.Sprintf("rgba(%d, %d, %d, %.2f)", red, green, blue, float64(glassOpacity)/100),
-		GlassBlur:           strconv.Itoa(clampedSetting(settings["glass_blur"], 16, 0, 100)),
-		BookmarkText:        safeLoginColor(settings["bookmark_text_color"], "#ffffff"),
-		GlassEnabled:        settings["glass_enabled"] == "true",
 		Error:               message,
 		Username:            username,
 		Setup:               setup,
@@ -445,12 +434,6 @@ func safeLoginColor(value, fallback string) string {
 		}
 	}
 	return value
-}
-
-func hexColorRGB(value string) (int, int, int) {
-	var red, green, blue int
-	_, _ = fmt.Sscanf(value, "#%02x%02x%02x", &red, &green, &blue)
-	return red, green, blue
 }
 
 func clampedSetting(value string, fallback, minimum, maximum int) int {
@@ -696,6 +679,7 @@ func verifyAuthenticationPassword(storedHash, password string) bool {
 }
 
 func publicSettings(settings Settings) (Settings, error) {
+	settings["appearance_theme"] = appearanceTheme(settings)
 	delete(settings, widgetSettingsKey)
 	delete(settings, "home_url")
 	delete(settings, "show_home_button")

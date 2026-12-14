@@ -57,14 +57,51 @@ async function load() {
   render();
 }
 
+const appearancePresets = {
+  glass: {glass_color: "#1f2937", glass_opacity: 55, glass_blur: 16, appearance_accent: "#93c5fd", appearance_radius: 16, appearance_depth: 50},
+  material: {glass_color: "#24283d", glass_opacity: 92, glass_blur: 0, appearance_accent: "#c4b5fd", appearance_radius: 20, appearance_depth: 75},
+  minimal: {glass_color: "#202727", glass_opacity: 90, glass_blur: 0, appearance_accent: "#8bd5bd", appearance_radius: 4, appearance_depth: 0},
+};
+
+const appearanceControls = {
+  glass_color: "glass-color", glass_opacity: "glass-opacity", glass_blur: "glass-blur",
+  appearance_accent: "appearance-accent", appearance_radius: "appearance-radius", appearance_depth: "appearance-depth",
+};
+
+function appearanceTheme() {
+  return settings.appearance_theme || (settings.glass_enabled === "true" ? "glass" : "none");
+}
+
+function appearanceValues(theme, values) {
+  const defaults = appearancePresets[theme] || appearancePresets.glass;
+  return Object.fromEntries(Object.keys(appearanceControls).map(key => [key, values[key] ?? defaults[key]]));
+}
+
+function applyAppearance(target, theme, values) {
+  const appearance = appearanceValues(theme, values);
+  target.dataset.appearanceTheme = theme;
+  target.style.setProperty("--glass", hexToRgba(appearance.glass_color, Number(appearance.glass_opacity) / 100));
+  target.style.setProperty("--glass-blur", `${appearance.glass_blur}px`);
+  target.style.setProperty("--appearance-accent", appearance.appearance_accent);
+  target.style.setProperty("--appearance-radius", `${appearance.appearance_radius}px`);
+  target.style.setProperty("--appearance-depth", String(Number(appearance.appearance_depth) / 100));
+}
+
+function tintMonochromeIcons(matrix, color) {
+  const hex = /^#[0-9a-f]{6}$/i.test(color) ? color : "#ffffff";
+  const channels = [1, 3, 5].map(index => parseInt(hex.slice(index, index + 2), 16) / 255);
+  const rows = channels.map(channel => [0.14882, 0.50064, 0.05054, 0, 0.3].map(weight => channel * weight).join(" "));
+  matrix.setAttribute("values", [...rows, "0 0 0 1 0"].join(" "));
+}
+
 function applySettings() {
   const root = document.documentElement;
+  applyAppearance(document.body, appearanceTheme(), settings);
+  tintMonochromeIcons($("#folder-monochrome-matrix"), settings.folder_monochrome_color);
   root.style.setProperty("--page-color", settings.background_color || "#111827");
   root.style.setProperty("--secondary-text", settings.bookmark_text_color || "#ffffff");
   root.style.setProperty("--primary-text", settings.folder_text_color || "#ffffff");
-  root.style.setProperty("--glass-blur", `${settings.glass_blur || 16}px`);
   root.style.setProperty("--widget-font-size", `${settings.widget_font_size || 15}px`);
-  root.style.setProperty("--glass", hexToRgba(settings.glass_color || "#1f2937", Number(settings.glass_opacity || 55) / 100));
   root.style.setProperty("--background-opacity", String(Number(settings.background_opacity ?? 100) / 100));
   root.style.setProperty("--wallpaper-brightness", String(Number(settings.wallpaper_brightness ?? 100) / 100));
   const useImage = settings.background_mode === "image" && Boolean(settings.background);
@@ -75,9 +112,6 @@ function applySettings() {
   if (useImage) document.body.style.setProperty("--page-image", `url("/backgrounds/${encodeURIComponent(settings.background)}")`);
   $("#page-icon").href = settings.web_icon || BUILTIN_ICON_URL;
   $("#logout-button").hidden = settings.auth_enabled !== "true";
-  for (const panel of document.querySelectorAll(".dashboard-panel")) {
-    panel.classList.toggle("no-glass", settings.glass_enabled !== "true");
-  }
 }
 
 function bookmarkPanelHeight() {
@@ -401,7 +435,7 @@ function renderWidgetSection(section, items) {
   wrapper.className = `widget-section widget-width-${section.width || 4}`;
   wrapper.dataset.widgetId = section.id;
   const header = document.createElement("div");
-  header.className = `service-widget widget-section-header${settings.glass_enabled === "true" ? "" : " no-glass"}`;
+  header.className = "service-widget widget-section-header";
   header.draggable = true;
   const toggle = document.createElement("button");
   toggle.type = "button";
@@ -571,7 +605,7 @@ function copyLinkAction(rawURL) {
 function renderWidget(widget) {
   const card = document.createElement("article");
   const shortcut = widget.type === "shortcut";
-  card.className = `service-widget${shortcut ? " shortcut" : ""} widget-width-${widget.width || 4} widget-height-${widget.height || 1}${settings.glass_enabled === "true" ? "" : " no-glass"}`;
+  card.className = `service-widget${shortcut ? " shortcut" : ""} widget-width-${widget.width || 4} widget-height-${widget.height || 1}`;
   card.dataset.widgetId = widget.id;
   card.dataset.widgetRows = String(widget.height || 1);
   card.draggable = true;
@@ -1603,23 +1637,15 @@ function renderNode(node, depth, query) {
 
   if (node.kind === "folder") {
     row.classList.add("folder-row");
-    if (node.icon && !node.icon.startsWith("/")) {
-      const icon = document.createElement("span");
-      icon.className = "folder-icon";
-      icon.textContent = node.icon;
-      row.appendChild(icon);
-    } else if (node.icon) {
-      const icon = document.createElement("img");
-      icon.className = "folder-icon-image";
-      icon.src = node.icon;
-      icon.onerror = () => { icon.src = "/static/icons/folder.svg"; };
-      row.appendChild(icon);
-    } else {
-      const icon = document.createElement("img");
-      icon.className = "folder-icon-image";
-      icon.src = "/static/icons/folder.svg";
-      row.appendChild(icon);
+    const icon = folderIconGraphic(node.icon || defaultFolderIcon);
+    icon.classList.add(icon.tagName === "IMG" ? "folder-icon-image" : "folder-icon");
+    if (icon.tagName === "IMG") {
+      icon.addEventListener("error", () => {
+        icon.removeAttribute("data-icon-theme");
+        icon.src = defaultFolderIcon;
+      }, { once: true });
     }
+    row.appendChild(icon);
     const name = document.createElement("span");
     name.className = "folder-name";
     name.textContent = node.name;
@@ -1813,6 +1839,11 @@ function isDescendant(folderId, nodeId) {
   return folder.parentId === nodeId || (folder.parentId && isDescendant(folder.parentId, nodeId));
 }
 
+const defaultFolderIcon = "/static/icons/folder.svg";
+const folderIconThemes = ["classic", "material", "monochrome"];
+let folderIconPreviewURL = "";
+let savingNode = false;
+
 const folderIconChoices = [
   ["folder", "Folder"], ["folder-open", "Folder open"], ["star", "Star"],
   ["bookmark", "Bookmark"], ["home", "Home"], ["office", "Office building"],
@@ -1824,31 +1855,63 @@ const folderIconChoices = [
   ["tools", "Tools"], ["calendar", "Calendar"],
 ];
 
+function folderIconTheme(url) {
+  const [path, theme] = url.split("#");
+  return folderIconThemes.includes(theme) &&
+    folderIconChoices.some(([file]) => path === `/static/icons/${file}.svg`) ? theme : "classic";
+}
+
+function resolveFolderIcon(url) {
+  const [path, theme] = url.split("#");
+  if (theme === "neumorphism" && folderIconChoices.some(([file]) => path === `/static/icons/${file}.svg`)) {
+    return path;
+  }
+  return url;
+}
+
 function folderIconGraphic(url) {
-  if (!url.startsWith("/")) {
+  url = resolveFolderIcon(url);
+  if (!url.startsWith("/") && !url.startsWith("blob:")) {
     const text = document.createElement("span");
     text.className = "folder-icon-legacy";
     text.textContent = url;
     return text;
   }
   const image = document.createElement("img");
-  image.src = url;
+  const theme = folderIconTheme(url);
+  image.src = theme === "classic" ? url : url.split("#")[0];
+  if (theme !== "classic") image.dataset.iconTheme = theme;
   image.alt = "";
   return image;
 }
 
-function renderFolderIconChoices(selected) {
+function clearFolderIconUpload() {
+  if (folderIconPreviewURL) URL.revokeObjectURL(folderIconPreviewURL);
+  folderIconPreviewURL = "";
+  $("#folder-icon-upload").value = "";
+}
+
+function updateFolderIconPreview(url, name) {
+  $("#folder-icon-preview").replaceChildren(folderIconGraphic(url));
+  $("#folder-icon-name").textContent = name;
+}
+
+function renderFolderIconChoices() {
   const options = $("#folder-icon-options");
   options.replaceChildren();
-  const choices = folderIconChoices.map(([file, label]) => [`/static/icons/${file}.svg`, label]);
-  if (!choices.some(([url]) => url === selected)) choices.push([selected, "Current icon"]);
+  const selected = $("#node-icon").value;
+  const theme = $("#folder-icon-theme").value;
+  const choices = folderIconChoices.map(([file, label]) => {
+    const url = `/static/icons/${file}.svg`;
+    return [theme === "classic" ? url : `${url}#${theme}`, label];
+  });
   for (const [url, name] of choices) {
     const label = document.createElement("label");
     const input = document.createElement("input");
     input.type = "radio";
     input.name = "folder-icon";
     input.value = url;
-    input.checked = url === selected;
+    input.checked = !folderIconPreviewURL && url === selected;
     const tile = document.createElement("span");
     tile.className = "folder-icon-choice";
     const text = document.createElement("span");
@@ -1856,21 +1919,30 @@ function renderFolderIconChoices(selected) {
     tile.append(folderIconGraphic(url), text);
     label.append(input, tile);
     options.appendChild(label);
-    if (input.checked) {
-      $("#folder-icon-preview").replaceChildren(folderIconGraphic(url));
-      $("#folder-icon-name").textContent = name;
-    }
   }
-  $("#node-icon").value = selected;
-  $("#folder-icon-picker").open = false;
 }
 
+$("#folder-icon-theme").addEventListener("change", renderFolderIconChoices);
 $("#folder-icon-options").addEventListener("change", event => {
   const input = event.target;
   if (!(input instanceof HTMLInputElement) || input.name !== "folder-icon") return;
+  clearFolderIconUpload();
   $("#node-icon").value = input.value;
-  $("#folder-icon-preview").replaceChildren(folderIconGraphic(input.value));
-  $("#folder-icon-name").textContent = input.closest("label").textContent;
+  updateFolderIconPreview(input.value, input.closest("label").textContent);
+});
+
+$("#folder-icon-upload").addEventListener("change", event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  if (folderIconPreviewURL) URL.revokeObjectURL(folderIconPreviewURL);
+  folderIconPreviewURL = URL.createObjectURL(file);
+  updateFolderIconPreview(folderIconPreviewURL, file.name);
+  renderFolderIconChoices();
+});
+
+$("#node-dialog").addEventListener("close", clearFolderIconUpload);
+$("#node-dialog").addEventListener("cancel", event => {
+  if (savingNode) event.preventDefault();
 });
 
 function openNodeDialog(node = null, parentId = null, moveOnly = false, kind = "bookmark") {
@@ -1879,7 +1951,17 @@ function openNodeDialog(node = null, parentId = null, moveOnly = false, kind = "
   $("#node-dialog-title").textContent = moveOnly ? "Move" : node ? "Edit" : "Add";
   $("#node-name").value = node?.name || "";
   $("#node-url").value = node?.url || "";
-  renderFolderIconChoices(node?.icon || "/static/icons/folder.svg");
+  if (editingKind === "folder" && !moveOnly) {
+    clearFolderIconUpload();
+    const selected = resolveFolderIcon(node?.icon || defaultFolderIcon);
+    const path = selected.split("#")[0];
+    const choice = folderIconChoices.find(([file]) => path === `/static/icons/${file}.svg`);
+    $("#node-icon").value = selected;
+    $("#folder-icon-theme").value = folderIconTheme(selected);
+    updateFolderIconPreview(selected, choice?.[1] || "Current icon");
+    renderFolderIconChoices();
+    $("#folder-icon-picker").open = false;
+  }
   $("#node-name").disabled = moveOnly;
   $("#node-url").disabled = moveOnly;
   updateNodeFields(moveOnly);
@@ -1893,20 +1975,36 @@ function updateNodeFields(moveOnly = false) {
   $("#url-field").hidden = moveOnly || !isBookmark;
   $("#node-url").required = !moveOnly && isBookmark;
   $("#icon-field").hidden = moveOnly || isBookmark;
+  $("#icon-field").disabled = moveOnly || isBookmark;
 }
 
 $("#node-form").onsubmit = async event => {
   event.preventDefault();
+  if (savingNode) return;
   const isBookmark = editingKind === "bookmark";
+  const iconField = $("#icon-field");
   const payload = {
     kind: editingKind,
     name: $("#node-name").value.trim(),
     url: isBookmark ? $("#node-url").value.trim() : "",
     parentId: $("#node-parent").value ? Number($("#node-parent").value) : null,
-    icon: isBookmark ? "" : $("#node-icon").value,
+    ...(!iconField.disabled ? {icon: $("#node-icon").value} : {}),
   };
   if (!payload.name) return;
+  savingNode = true;
+  const form = event.currentTarget;
+  form.inert = true;
   try {
+    const file = !iconField.disabled && $("#folder-icon-upload").files[0];
+    if (file) {
+      const upload = new FormData();
+      upload.append("file", file);
+      const result = await api("/api/icons/folder", { method: "POST", body: upload });
+      payload.icon = result.url;
+      $("#node-icon").value = result.url;
+      clearFolderIconUpload();
+      updateFolderIconPreview(result.url, file.name);
+    }
     if (editingNodeId) {
       await api(`/api/nodes/${editingNodeId}`, { method: "PUT", headers: {"Content-Type":"application/json"}, body: JSON.stringify(payload) });
     } else {
@@ -1917,6 +2015,9 @@ $("#node-form").onsubmit = async event => {
     await load();
   } catch (error) {
     alert(error.message);
+  } finally {
+    form.inert = false;
+    savingNode = false;
   }
 };
 
@@ -2134,10 +2235,9 @@ async function openSettings() {
   $("#background-color").value = settings.background_color || "#111827";
   $("#background-opacity").value = settings.background_opacity ?? 100;
   $("#wallpaper-brightness").value = settings.wallpaper_brightness ?? 100;
-  $("#theme-mode").value = settings.glass_enabled === "true" ? "true" : "false";
-  $("#glass-blur").value = settings.glass_blur || 16;
-  $("#glass-color").value = settings.glass_color || "#1f2937";
-  $("#glass-opacity").value = settings.glass_opacity || 55;
+  $("#theme-mode").value = appearanceTheme();
+  setAppearanceControls(appearanceValues(appearanceTheme(), settings));
+  $("#folder-monochrome-color").value = settings.folder_monochrome_color || "#ffffff";
   $("#bookmark-text-color").value = settings.bookmark_text_color || "#ffffff";
   $("#folder-text-color").value = settings.folder_text_color || "#ffffff";
   $("#bookmark-spacing").value = settings.bookmark_spacing || "normal";
@@ -2152,8 +2252,7 @@ async function openSettings() {
   $("#widget-refresh-interval").value = settings.widget_refresh_interval ?? "10";
   $("#background-opacity-value").textContent = `${$("#background-opacity").value}%`;
   $("#wallpaper-brightness-value").textContent = `${$("#wallpaper-brightness").value}%`;
-  $("#glass-blur-value").textContent = `${$("#glass-blur").value}px`;
-  $("#glass-opacity-value").textContent = `${$("#glass-opacity").value}%`;
+  updateThemeSettings();
   $("#widget-font-size-value").textContent = `${$("#widget-font-size").value}px`;
   await renderBackgrounds();
   renderSearchSites();
@@ -3035,12 +3134,10 @@ $("#add-search-site").addEventListener("click", () => {
   inputs[inputs.length - 1]?.focus();
 });
 
-["background-opacity","wallpaper-brightness","glass-blur","glass-opacity","widget-font-size"].forEach(id => {
+["background-opacity","wallpaper-brightness","widget-font-size"].forEach(id => {
   $(`#${id}`).addEventListener("input", () => {
     if (id === "background-opacity") $("#background-opacity-value").textContent = `${$(`#${id}`).value}%`;
     if (id === "wallpaper-brightness") $("#wallpaper-brightness-value").textContent = `${$(`#${id}`).value}%`;
-    if (id === "glass-blur") $("#glass-blur-value").textContent = `${$(`#${id}`).value}px`;
-    if (id === "glass-opacity") $("#glass-opacity-value").textContent = `${$(`#${id}`).value}%`;
     if (id === "widget-font-size") $("#widget-font-size-value").textContent = `${$(`#${id}`).value}px`;
   });
 });
@@ -3151,10 +3248,9 @@ async function saveSettings(closeAfterSave) {
     background_color: $("#background-color").value,
     background_opacity: $("#background-opacity").value,
     wallpaper_brightness: $("#wallpaper-brightness").value,
-    glass_enabled: $("#theme-mode").value,
-    glass_blur: $("#glass-blur").value,
-    glass_color: $("#glass-color").value,
-    glass_opacity: $("#glass-opacity").value,
+    appearance_theme: $("#theme-mode").value,
+    ...appearanceDraft(),
+    folder_monochrome_color: $("#folder-monochrome-color").value,
     bookmark_text_color: $("#bookmark-text-color").value,
     folder_text_color: $("#folder-text-color").value,
     bookmark_spacing: $("#bookmark-spacing").value,
@@ -3196,6 +3292,30 @@ $("#apply-settings").onclick = async () => {
   if (!form.reportValidity()) return;
   await saveSettings(false);
 };
+
+function appearanceDraft() {
+  return Object.fromEntries(Object.entries(appearanceControls).map(([key, id]) => [key, String($(`#${id}`).value)]));
+}
+
+function setAppearanceControls(values) {
+  for (const [key, id] of Object.entries(appearanceControls)) $(`#${id}`).value = values[key];
+}
+
+function updateThemeSettings() {
+  const theme = $("#theme-mode").value;
+  const draft = appearanceDraft();
+  $("#appearance-customization").hidden = theme === "none";
+
+  $("#glass-blur-value").textContent = `${draft.glass_blur}px`;
+  $("#glass-opacity-value").textContent = `${draft.glass_opacity}%`;
+  $("#appearance-radius-value").textContent = `${draft.appearance_radius}px`;
+  $("#appearance-depth-value").textContent = `${draft.appearance_depth}%`;
+}
+
+$("#theme-mode").addEventListener("change", updateThemeSettings);
+for (const id of ["glass-opacity", "glass-blur", "appearance-radius", "appearance-depth"]) {
+  $(`#${id}`).addEventListener("input", updateThemeSettings);
+}
 
 function updateBackgroundSettings() {
   const imageMode = $("#background-mode").value === "image";

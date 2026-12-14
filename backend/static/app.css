@@ -259,8 +259,6 @@ dialog button:disabled { opacity: .4; cursor: default; }
   box-shadow: none;
   opacity: 1;
 }
-#bookmark-list.no-glass { background: transparent; backdrop-filter: none; border-color: transparent; box-shadow: none; }
-.dashboard-panel.no-glass { background: transparent; backdrop-filter: none; border-color: transparent; box-shadow: none; }
 #bookmark-list::-webkit-scrollbar, dialog::-webkit-scrollbar { width: 3px; }
 #bookmark-list::-webkit-scrollbar-thumb, dialog::-webkit-scrollbar-thumb { background: var(--scrollbar); border-radius: 3px; }
 #bookmark-panel, #bookmark-list { scrollbar-width: none; scrollbar-color: transparent transparent; -ms-overflow-style: none; }
@@ -309,6 +307,14 @@ dialog button:disabled { opacity: .4; cursor: default; }
 .folder-icon-image { width: 20px; height: 20px; object-fit: contain; flex: 0 0 20px; }
 .children { margin-left: 24px; border-left: 1px solid rgba(255,255,255,.16); padding-left: 8px; }
 .collapsed > .children { display: none; }
+/* Keep menus and dialogs readable independently of dashboard appearance. */
+dialog, .context-menu {
+  --primary-text: #fff;
+  --secondary-text: #fff;
+  --glass: rgba(31,41,55,.55);
+  --glass-blur: 16px;
+}
+
 .context-menu {
   position: fixed;
   z-index: 100;
@@ -530,7 +536,7 @@ dialog button.danger-button:hover { background: rgba(153,27,27,.65); }
 .login-page { overflow: auto; min-height: 100%; }
 .login-wallpaper { position: fixed; z-index: -1; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
 .login-container { position: relative; z-index: 1; display: grid; min-height: 100vh; place-items: center; padding: 24px; }
-.login-card { display: grid; width: min(390px, 100%); gap: 14px; padding: 28px; border: 1px solid var(--glass-edge); border-radius: 12px; color: var(--secondary-text); background: var(--glass); -webkit-backdrop-filter: blur(var(--glass-blur)); backdrop-filter: blur(var(--glass-blur)); box-shadow: 0 16px 48px rgba(0,0,0,.25); }
+.login-card { display: grid; width: min(390px, 100%); gap: 14px; padding: 28px; border: 1px solid var(--glass-edge); border-radius: 12px; color: var(--secondary-text); background: rgba(15,18,24,.92); box-shadow: 0 16px 48px rgba(0,0,0,.25); }
 .login-card h1, .login-card p { margin: 0; }
 .login-card label { display: grid; gap: 6px; }
 .login-card input { min-height: 40px; padding: 8px 10px; border: 1px solid rgba(255,255,255,.2); border-radius: 7px; color: #fff; background: rgba(0,0,0,.18); }
@@ -538,7 +544,6 @@ dialog button.danger-button:hover { background: rgba(153,27,27,.65); }
 .login-card button { min-height: 42px; border: 1px solid rgba(255,255,255,.18); border-radius: 7px; color: var(--primary-text); background: rgba(255,255,255,.12); cursor: pointer; }
 .login-card .password-peek { min-height: 30px; border: 0; background: transparent; }
 .login-card button:hover { background: rgba(255,255,255,.2); }
-.login-card.no-glass { background: rgba(15,18,24,.92); -webkit-backdrop-filter: none; backdrop-filter: none; }
 .login-error { color: #fecaca; }
 .logout-button { position: fixed; z-index: 25; right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); display: grid; width: 44px; height: 44px; place-items: center; border: 1px solid var(--glass-edge); border-radius: 50%; color: var(--primary-text); background: var(--glass); -webkit-backdrop-filter: blur(var(--glass-blur)); backdrop-filter: blur(var(--glass-blur)); box-shadow: 0 6px 20px rgba(0,0,0,.24); cursor: pointer; }
 .logout-button:hover { background: rgba(255,255,255,.2); }
@@ -683,7 +688,7 @@ dialog button.danger-button:hover { background: rgba(153,27,27,.65); }
 .tracearr-stream-info { color: color-mix(in srgb, var(--secondary-text) 76%, transparent); font-size: calc(var(--widget-font-size) * .73); }
 .stream-state-icon { flex: 0 0 auto; width: 16px; height: 16px; fill: currentColor; }
 .expanded-stream-item { align-content: center; min-height: 100%; }
-.service-widget.no-glass { background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; border-color: transparent; box-shadow: none; }
+body[data-appearance-theme="none"] :is(.dashboard-panel, .service-widget) { background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; border-color: transparent; box-shadow: none; }
 .service-widget:hover { box-shadow: 0 14px 30px rgba(0,0,0,.26); }
 .service-widget.dragging { opacity: .48; }
 .service-widget.widget-drop-before::before, .service-widget.widget-drop-after::after {
@@ -1301,3 +1306,73 @@ body.widget-dragging .widget-area:not([hidden]) > div > .widget-column:empty {
   .docker-active .header-actions #sections-toggle-button { display: none; }
   .docker-active #sections-menu-button:not([hidden]) { display: block; }
 }
+
+[data-appearance-theme="glass"] {
+  --preset-accent: #93c5fd;
+  --preset-radius: 16px;
+  --preset-depth: .5;
+  --appearance-edge: rgba(255,255,255,.24);
+  --appearance-highlight: inset 0 1px 0 rgba(255,255,255,.13);
+  --appearance-accent-fill: 23%;
+}
+[data-appearance-theme="material"] {
+  --preset-accent: #c4b5fd;
+  --preset-radius: 20px;
+  --preset-depth: .75;
+  --appearance-edge: transparent;
+  --appearance-highlight: inset 0 1px 0 rgba(255,255,255,.06);
+  --appearance-accent-fill: 66%;
+}
+[data-appearance-theme="minimal"] {
+  --preset-accent: #8bd5bd;
+  --preset-radius: 4px;
+  --preset-depth: 0;
+  --appearance-edge: rgba(255,255,255,.18);
+  --appearance-highlight: inset 0 0 0 transparent;
+  --appearance-accent-fill: 0%;
+}
+:where([data-appearance-theme]:not([data-appearance-theme="none"])) {
+  --accent: var(--appearance-accent, var(--preset-accent));
+  --surface-radius: var(--appearance-radius, var(--preset-radius));
+  --surface-depth: var(--appearance-depth, var(--preset-depth));
+  --surface-shadow: var(--appearance-highlight),
+    0 calc(12px * var(--surface-depth)) calc(30px * var(--surface-depth)) rgba(0,0,0,.45);
+}
+:where(body[data-appearance-theme]:not([data-appearance-theme="none"])) :is(.dashboard-panel, .service-widget) {
+  background: var(--glass);
+  border-color: var(--appearance-edge);
+  border-radius: var(--surface-radius);
+  box-shadow: var(--surface-shadow);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+}
+:where(body[data-appearance-theme]:not([data-appearance-theme="none"]))
+:is(.header-actions > button, .actions button, .widget-page-nav button, .home-button) {
+  border-radius: min(18px, var(--surface-radius));
+}
+:where(body[data-appearance-theme]:not([data-appearance-theme="none"]))
+:is(.widget-page-nav button[aria-current="true"], .home-button[aria-current="page"]) {
+  background: color-mix(in srgb, var(--accent) var(--appearance-accent-fill), var(--glass));
+  border-color: var(--accent);
+  box-shadow: inset 0 -2px var(--accent);
+}
+:where(body[data-appearance-theme="material"]) :is(.widget-page-nav button[aria-current="true"], .home-button[aria-current="page"]) {
+  color: #fff;
+  text-shadow: 0 1px 2px #000, 0 0 6px #000;
+}
+:where(body[data-appearance-theme="minimal"]) .tree-row {
+  border-bottom: 1px solid rgba(255,255,255,.14);
+}
+:where(body[data-appearance-theme="glass"]) .tree-row {
+  margin-block: 3px;
+}
+
+#appearance-customization { display: grid; gap: 8px; }
+.folder-icon-field > label, #folder-icon-picker > label { margin-top: 8px; }
+.folder-icon-filters { position: absolute; width: 0; height: 0; }
+img[data-icon-theme="material"] {
+  padding: 3px;
+  background: #394e72;
+  border-radius: 5px;
+}
+img[data-icon-theme="monochrome"] { filter: url(#folder-monochrome-filter); }

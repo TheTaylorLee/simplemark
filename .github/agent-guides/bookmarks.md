@@ -11,6 +11,10 @@
   folder rows; keep folder icons separated in compact mode.
 - The folder editor offers a visual icon grid; preserve saved icon URLs,
   including icons outside the built-in choices, when editing or moving folders.
+  Each icon theme shares the same choices. Set the shared Monochrome folder icon
+  color in Settings → Bookmarks. Retired Neumorphism icons display as their Classic equivalents.
+  Custom folder icons upload when the
+  folder is saved and are included in full ZIP backups.
 - Bookmark links open in a new tab. Search-site URLs use `%s` as the query
   placeholder; enabled sites follow the order set in Search settings and exactly
   one enabled site is selected as default when any are enabled. Google is the

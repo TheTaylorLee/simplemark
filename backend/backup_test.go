@@ -64,6 +64,11 @@ func TestBackupRoundTripRestoresSourceAuthentication(t *testing.T) {
 		state.Settings["future_setting"] = "future value"
 		state.Settings["toggle_bookmark_folders"] = "true"
 		state.Settings["bookmark_spacing"] = "compact"
+		state.Settings["appearance_theme"] = "material"
+		state.Settings["appearance_accent"] = "#abc123"
+		state.Settings["appearance_radius"] = "20"
+		state.Settings["appearance_depth"] = "75"
+		state.Settings["folder_monochrome_color"] = "#0099ff"
 		state.Settings["bookmark_position"] = "bottom"
 		state.Settings["widget_refresh_interval"] = "30"
 		state.Settings["docker_enabled"] = "true"
@@ -131,6 +136,11 @@ func TestBackupRoundTripRestoresSourceAuthentication(t *testing.T) {
 		state.Nodes = map[int64]Node{2: {ID: 2, Kind: "folder", Name: "Destination"}}
 		state.Settings["toggle_bookmark_folders"] = "false"
 		state.Settings["bookmark_spacing"] = "normal"
+		delete(state.Settings, "appearance_theme")
+		delete(state.Settings, "appearance_accent")
+		delete(state.Settings, "appearance_radius")
+		delete(state.Settings, "appearance_depth")
+		delete(state.Settings, "folder_monochrome_color")
 		state.Settings["bookmark_position"] = "top"
 		state.Settings["widget_refresh_interval"] = "10"
 		return nil
@@ -152,8 +162,13 @@ func TestBackupRoundTripRestoresSourceAuthentication(t *testing.T) {
 		t.Fatal("bookmark spacing setting not restored")
 	}
 	for key, expected := range (Settings{
-		"docker_log_lines": "2500",
-		"docker_enabled":   "true",
+		"appearance_theme":        "material",
+		"appearance_accent":       "#abc123",
+		"appearance_radius":       "20",
+		"appearance_depth":        "75",
+		"folder_monochrome_color": "#0099ff",
+		"docker_log_lines":        "2500",
+		"docker_enabled":          "true",
 	}) {
 		if state.Settings[key] != expected {
 			t.Errorf("restored %s = %q, want %q", key, state.Settings[key], expected)
