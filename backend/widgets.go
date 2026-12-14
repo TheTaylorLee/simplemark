@@ -27,6 +27,7 @@ import (
 
 const widgetSettingsKey = "widget_configs"
 const maxWidgetPage = 4
+const dockerWidgetPage = maxWidgetPage + 1
 const maxWidgetConfigBytes = 1 << 20
 const maxWidgetResponseBytes = 2 << 20
 const maxArrLibraryResponseBytes = 32 << 20
@@ -1351,13 +1352,18 @@ func widgetMoveHandler(w http.ResponseWriter, r *http.Request) {
 		Position  int    `json:"position"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
-	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Page < 0 || input.Page > maxWidgetPage || input.Position < 0 ||
-		(input.Page == 0 && !isHomeWidgetSide(input.Side)) || (input.Page != 0 && input.Side != "") {
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Page < 0 || input.Page > dockerWidgetPage || input.Position < 0 ||
+		(input.Page == 0 && !isHomeWidgetSide(input.Side)) ||
+		(input.Page == dockerWidgetPage && !validWidgetSide(input.Page, input.Side)) ||
+		(input.Page != 0 && input.Page != dockerWidgetPage && input.Side != "") {
 		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Invalid widget placement"})
 		return
 	}
 	var validationErr error
 	var notFound bool
+	if input.Page == dockerWidgetPage && input.Side == "" {
+		input.Side = "left"
+	}
 	err := appStore.Update(func(state *AppState) error {
 		widgets, err := widgetConfigs(*state)
 		if err != nil {
@@ -1369,6 +1375,13 @@ func widgetMoveHandler(w http.ResponseWriter, r *http.Request) {
 				widgets[index].Side = "left"
 				if position%2 != 0 {
 					widgets[index].Side = "right"
+				}
+			}
+		}
+		if input.Page == dockerWidgetPage {
+			for index := range widgets {
+				if widgets[index].Page == dockerWidgetPage && widgets[index].Side == "" {
+					widgets[index].Side = "left"
 				}
 			}
 		}
@@ -1407,7 +1420,7 @@ func widgetMoveHandler(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			withoutMoving = append(withoutMoving, index)
-			if widgets[index].SectionID == input.SectionID && (input.Page != 0 || widgets[index].Side == input.Side) {
+			if widgets[index].SectionID == input.SectionID && ((input.Page != 0 && input.Page != dockerWidgetPage) || widgets[index].Side == input.Side) {
 				siblings = append(siblings, index)
 			}
 		}
@@ -1477,7 +1490,7 @@ func validateWidgetConfig(widget WidgetConfig) error {
 		if strings.TrimSpace(widget.Name) == "" || len(widget.Name) > 120 {
 			return errors.New("Section name is required and must be 120 characters or fewer")
 		}
-		if widget.Page < 0 || widget.Page > maxWidgetPage || !validWidgetSide(widget.Page, widget.Side) || widget.SectionID != "" {
+		if widget.Page < 0 || widget.Page > dockerWidgetPage || !validWidgetSide(widget.Page, widget.Side) || widget.SectionID != "" {
 			return errors.New("Invalid section placement")
 		}
 		if widget.Width < 1 || widget.Width > 4 {
@@ -1495,8 +1508,8 @@ func validateWidgetConfig(widget WidgetConfig) error {
 	if strings.TrimSpace(widget.Name) == "" || len(widget.Name) > 120 {
 		return errors.New("Widget name is required and must be 120 characters or fewer")
 	}
-	if widget.Page < 0 || widget.Page > maxWidgetPage {
-		return errors.New("Widget page must be between 0 and 4")
+	if widget.Page < 0 || widget.Page > dockerWidgetPage {
+		return errors.New("Invalid widget page")
 	}
 	if !validWidgetSide(widget.Page, widget.Side) {
 		return errors.New("Widget side must be left or right, or bottom on Home")
@@ -1716,7 +1729,7 @@ func widgetReorderHandler(w http.ResponseWriter, r *http.Request) {
 		IDs  []string `json:"ids"`
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64*1024)
-	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Page < 0 || input.Page > maxWidgetPage {
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil || input.Page < 0 || input.Page > dockerWidgetPage {
 		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Invalid widget order"})
 		return
 	}

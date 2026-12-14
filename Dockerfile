@@ -8,7 +8,7 @@ COPY backend/static/default-icon.svg ./backend/static/default-icon.svg
 RUN CGO_ENABLED=0 go build -ldflags="-s -w" -o /simplemark ./backend
 
 FROM alpine:3.20
-RUN apk add --no-cache ca-certificates
+RUN apk add --no-cache ca-certificates docker-cli docker-cli-compose docker-cli-buildx
 WORKDIR /app
 COPY --from=build /simplemark /app/simplemark
 COPY backend/templates /app/templates

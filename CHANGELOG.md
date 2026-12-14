@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.0.0
+
+- Added an opt-in Docker dashboard for local containers, Compose redeploy, recent logs, and left and right widget areas. Compose stacks start collapsed and can be expanded together. Container logs open at the newest entry with configurable history. Compact action icons and drag-and-drop widget placement keep the Docker page easy to scan.
+- Added stack-wide Compose redeploy and a container terminal with common and custom shell choices.
+- Added live progress logs for Docker redeploys that keep running when the dialog closes. Removed the Containers heading from the Docker dashboard.
+- Enabled redeploy for Compose stacks recorded under different mounted source paths.
+- Added Start and Stop actions to Compose stack headers.
+
 ## v1.14.0
 - Added spacing around settings separators and background controls, and kept the action buttons clear of scrolling content.
 - Added an Open-Meteo weather widget with optional three-day and hourly forecasts and three icon themes.

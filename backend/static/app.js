@@ -10,6 +10,7 @@ let editingWidgetId = null;
 let editingWidgetType = "";
 let cloningShortcut = null;
 let activeWidgetPage = 0;
+const DOCKER_WIDGET_PAGE = 5;
 let pendingWidgetPage = 0;
 let pendingWidgetSide = "left";
 let initialFolderExpansionSet = false;
@@ -127,6 +128,7 @@ function render() {
   }
   renderWidgetPages();
   renderWidgets();
+  refreshDockerPage();
 }
 
 function renderWidgetPages() {
@@ -135,10 +137,20 @@ function renderWidgetPages() {
   nav.replaceChildren();
   const pageCount = Math.max(0, Math.min(4, Number(settings.widget_pages || 0)));
   if (activeWidgetPage > pageCount) activeWidgetPage = 0;
-  home.hidden = pageCount === 0;
+  const dockerEnabled = settings.docker_enabled === "true";
+  const dockerActive = dockerEnabled && window.location.hash === "#docker";
+  $("#docker-button").hidden = !dockerEnabled;
+  if (dockerActive) $("#docker-button").setAttribute("aria-current", "page");
+  else $("#docker-button").removeAttribute("aria-current");
+  const dockerPage = $("#docker-page");
+  if (dockerActive && dockerPage.hidden) resetDockerStackState();
+  dockerPage.hidden = !dockerActive;
+  $("#dashboard-shell").hidden = dockerActive;
+  document.body.classList.toggle("docker-active", dockerActive);
+  home.hidden = pageCount === 0 && !dockerEnabled;
   nav.hidden = pageCount === 0;
   const isMainPage = activeWidgetPage === 0;
-  if (isMainPage) home.setAttribute("aria-current", "page");
+  if (isMainPage && !dockerActive) home.setAttribute("aria-current", "page");
   else home.removeAttribute("aria-current");
   $("#bookmark-panel").hidden = !isMainPage;
   $("#left-widget-panel").hidden = !isMainPage;
@@ -163,7 +175,7 @@ function renderWidgetPages() {
     button.type = "button";
     button.textContent = String(page - 1);
     button.setAttribute("aria-label", `Widget page ${page - 1}`);
-    button.setAttribute("aria-current", String(activeWidgetPage === page));
+    button.setAttribute("aria-current", String(!dockerActive && activeWidgetPage === page));
     button.onclick = () => {
       setActiveWidgetPage(page);
       render();
@@ -197,8 +209,17 @@ function syncDashboardPanelOrder() {
 
 stackedDashboard.addEventListener("change", syncDashboardPanelOrder);
 
+function selectedWidgetPage() {
+  return $("#docker-page").hidden ? activeWidgetPage : DOCKER_WIDGET_PAGE;
+}
+
 function setActiveWidgetPage(page) {
-  activeWidgetPage = page;
+  if (page === DOCKER_WIDGET_PAGE) {
+    if (window.location.hash !== "#docker") history.pushState(null, "", "#docker");
+  } else {
+    if (settings.docker_enabled === "true" && window.location.hash === "#docker") history.pushState(null, "", window.location.pathname + window.location.search);
+    activeWidgetPage = page;
+  }
   for (const widget of widgets.filter(item => item.page === page)) {
     const cached = widgetDataCache.get(widgetCacheKey(widget));
     if (cached) cached.time = 0;
@@ -247,23 +268,39 @@ function widgetSide(widget, index) {
 }
 
 function renderWidgets() {
+  const page = selectedWidgetPage();
   const pageWidgets = widgets
-    .filter(widget => widget.page === activeWidgetPage)
+    .filter(widget => widget.page === page)
     .sort((a, b) => a.sortOrder - b.sortOrder);
-  renderSectionToggle();
+  if ($("#docker-page").hidden) renderSectionToggle(page);
+  else updateDockerStackToggle();
   const leftList = $("#left-widget-list");
   const rightList = $("#right-widget-list");
   const bottomList = $("#bottom-widget-list");
   const fullList = $("#page-widget-list");
+  const dockerLeft = $("#docker-left-widget-list");
+  const dockerRight = $("#docker-right-widget-list");
   leftList.replaceChildren();
   rightList.replaceChildren();
   bottomList.replaceChildren();
   fullList.replaceChildren();
+  dockerLeft.replaceChildren();
+  dockerRight.replaceChildren();
 
-  if (activeWidgetPage === 0) {
+  if (page === 0) {
     renderWidgetColumn(leftList, pageWidgets.filter((widget, index) => widgetSide(widget, index) === "left"), "Left widgets", "left");
     renderWidgetColumn(rightList, pageWidgets.filter((widget, index) => widgetSide(widget, index) === "right"), "Right widgets", "right");
     renderWidgetColumn(bottomList, pageWidgets.filter(widget => widget.side === "bottom"), "Middle widgets", "bottom");
+    return;
+  }
+
+  if (page === DOCKER_WIDGET_PAGE) {
+    const left = pageWidgets.filter(widget => widget.side !== "right");
+    const right = pageWidgets.filter(widget => widget.side === "right");
+    $("#docker-left-widget-panel").classList.toggle("empty-widget-area", left.length === 0);
+    $("#docker-right-widget-panel").classList.toggle("empty-widget-area", right.length === 0);
+    renderWidgetColumn(dockerLeft, left, "Left Docker widgets", "left", page);
+    renderWidgetColumn(dockerRight, right, "Right Docker widgets", "right", page);
     return;
   }
 
@@ -271,17 +308,17 @@ function renderWidgets() {
   column.className = "widget-column widget-page-grid";
   renderWidgetItems(column, pageWidgets);
   fullList.appendChild(column);
-  bindWidgetDropZone(column, activeWidgetPage, "");
+  bindWidgetDropZone(column, page, "");
 }
 
-function renderSectionToggle() {
-  if (!updatingAllSections && collapseAllSectionsNextByPage.has(activeWidgetPage)) {
-    rememberUniformSectionState(activeWidgetPage);
+function renderSectionToggle(page = activeWidgetPage) {
+  if (!updatingAllSections && collapseAllSectionsNextByPage.has(page)) {
+    rememberUniformSectionState(page);
   }
-  const collapseAllSectionsNext = collapseAllSectionsNextByPage.get(activeWidgetPage) ?? true;
-  const includeFolders = bookmarkFoldersIncluded(activeWidgetPage);
+  const collapseAllSectionsNext = collapseAllSectionsNextByPage.get(page) ?? true;
+  const includeFolders = bookmarkFoldersIncluded(page);
   const label = `${collapseAllSectionsNext ? "Collapse" : "Expand"} all ${includeFolders ? "sections and bookmark folders" : "sections"}`;
-  const disabled = updatingAllSections || (!widgets.some(widget => widget.type === "section" && widget.page === activeWidgetPage) &&
+  const disabled = updatingAllSections || (!widgets.some(widget => widget.type === "section" && widget.page === page) &&
     !(includeFolders && nodes.some(node => node.kind === "folder")));
   const button = $("#sections-toggle-button");
   button.setAttribute("aria-label", label);
@@ -306,15 +343,14 @@ function rememberUniformSectionState(page) {
   }
 }
 
-async function toggleAllWidgetSections() {
+async function toggleAllWidgetSections(page = activeWidgetPage) {
   if (updatingAllSections) return;
-  const page = activeWidgetPage;
   const collapse = collapseAllSectionsNextByPage.get(page) ?? true;
   const sections = widgets.filter(widget => widget.type === "section" && widget.page === page);
   const folders = bookmarkFoldersIncluded(page) ? nodes.filter(node => node.kind === "folder") : [];
   if (!sections.length && !folders.length) return;
   updatingAllSections = true;
-  renderSectionToggle();
+  renderSectionToggle(page);
   try {
     for (const section of sections) {
       if (Boolean(section.collapsed) !== collapse) {
@@ -334,13 +370,13 @@ async function toggleAllWidgetSections() {
   }
 }
 
-function renderWidgetColumn(list, items, label, side) {
+function renderWidgetColumn(list, items, label, side, page = 0) {
   const column = document.createElement("div");
   column.className = "widget-column";
   column.dataset.widgetSide = side;
   renderWidgetItems(column, items);
   list.appendChild(column);
-  bindWidgetDropZone(column, 0, side);
+  bindWidgetDropZone(column, page, side);
 }
 
 function renderWidgetItems(column, items) {
@@ -470,11 +506,11 @@ function renderWidgetSection(section, items) {
   if (!section.collapsed) {
     const contents = document.createElement("div");
     contents.className = "widget-column widget-section-contents";
-    contents.dataset.widgetSide = section.page === 0 ? section.side : "";
+    contents.dataset.widgetSide = section.page === DOCKER_WIDGET_PAGE ? section.side || "left" : section.page === 0 ? section.side : "";
     contents.dataset.sectionId = section.id;
     for (const child of items.filter(item => item.sectionId === section.id)) contents.appendChild(renderWidget(child));
     wrapper.appendChild(contents);
-    bindWidgetDropZone(contents, section.page, section.page === 0 ? section.side : "", section.id);
+    bindWidgetDropZone(contents, section.page, contents.dataset.widgetSide, section.id);
   }
   return wrapper;
 }
@@ -764,9 +800,11 @@ for (const panel of document.querySelectorAll(".widget-area")) {
   panel.addEventListener("contextmenu", event => {
     if (event.target.closest(".service-widget, .widget-section")) return;
     event.preventDefault();
-    const page = activeWidgetPage;
-    const side = page === 0 ? event.target.closest("[data-widget-side]")?.dataset.widgetSide ||
-      (panel.id === "bottom-widget-panel" ? "bottom" : panel.id === "right-widget-panel" ? "right" : "left") : "";
+    const onDocker = panel.id === "docker-left-widget-panel" || panel.id === "docker-right-widget-panel";
+    const page = onDocker ? DOCKER_WIDGET_PAGE : activeWidgetPage;
+    const side = onDocker ? panel.id === "docker-right-widget-panel" ? "right" : "left" :
+      page === 0 ? event.target.closest("[data-widget-side]")?.dataset.widgetSide ||
+        (panel.id === "bottom-widget-panel" ? "bottom" : panel.id === "right-widget-panel" ? "right" : "left") : "";
     showWidgetContextMenu(event, [
       {label: "Add widget", run: () => openWidgetTypeDialog(page, side)},
       {label: "Add widget section", run: () => openWidgetSectionDialog(null, page, side)},
@@ -2071,6 +2109,7 @@ for (const button of mobileActions.querySelectorAll("button")) {
 async function openSettings() {
   settings = await api("/api/settings");
   searchSites = parseSearchSites(settings.search_sites);
+  loadDockerSettings();
   $("#auth-username").value = settings.auth_username || "";
   $("#auth-current-password").value = "";
   $("#auth-password").value = "";
@@ -2134,6 +2173,7 @@ function selectSettingsTab(tabName) {
   $("#bookmarks-settings-panel").hidden = tabName !== "bookmarks";
   $("#search-settings-panel").hidden = tabName !== "search";
   $("#widgets-settings-panel").hidden = tabName !== "widgets";
+  $("#docker-settings-panel").hidden = tabName !== "docker";
 }
 
 document.querySelectorAll("[data-settings-tab]").forEach(button => {
@@ -2492,7 +2532,7 @@ function addWidgetFieldOptions(section, definition, widget) {
   section.append(heading, help, list);
 }
 
-function openWidgetTypeDialog(page = activeWidgetPage, side = page === 0 ? "left" : "") {
+function openWidgetTypeDialog(page = selectedWidgetPage(), side = page === 0 || page === DOCKER_WIDGET_PAGE ? "left" : "") {
   pendingWidgetPage = page;
   pendingWidgetSide = side;
   $("#widget-type-dialog").showModal();
@@ -2545,10 +2585,13 @@ function openWidgetDialog(type, widget = null, page = pendingWidgetPage, clone =
   pageLabel.textContent = "Page";
   const pageSelect = document.createElement("select");
   pageSelect.name = "widget-page";
-  for (let value = 0; value <= 4; value += 1) {
+  const currentPage = widget?.page ?? page;
+  const pages = [0, 1, 2, 3, 4];
+  if (currentPage === DOCKER_WIDGET_PAGE || settings.docker_enabled === "true") pages.unshift(DOCKER_WIDGET_PAGE);
+  for (const value of pages) {
     const option = document.createElement("option");
     option.value = String(value);
-    option.textContent = value === 0 ? "Home" : String(value - 1);
+    option.textContent = value === DOCKER_WIDGET_PAGE ? "Docker" : value === 0 ? "Home" : String(value - 1);
     pageSelect.appendChild(option);
   }
   pageSelect.value = String(widget?.page ?? page);
@@ -2680,10 +2723,23 @@ function openWidgetDialog(type, widget = null, page = pendingWidgetPage, clone =
   nameInput.focus();
 }
 
-$("#add-button").onclick = () => $("#add-menu-dialog").showModal();
-$("#add-menu-button").onclick = () => $("#add-menu-dialog").showModal();
-$("#sections-toggle-button").onclick = toggleAllWidgetSections;
-$("#sections-menu-button").onclick = toggleAllWidgetSections;
+$("#add-button").onclick = openAddMenu;
+$("#add-menu-button").onclick = openAddMenu;
+$("#sections-toggle-button").onclick = togglePageSections;
+$("#sections-menu-button").onclick = togglePageSections;
+
+function togglePageSections() {
+  if ($("#docker-page").hidden) return toggleAllWidgetSections();
+  toggleDockerStacks();
+}
+
+function openAddMenu() {
+  const page = selectedWidgetPage();
+  $("#add-bookmark-choice").hidden = page !== 0;
+  $("#add-folder-choice").hidden = page !== 0;
+  $("#add-menu-dialog").showModal();
+}
+
 $("#add-bookmark-choice").onclick = () => {
   $("#add-menu-dialog").close();
   openNodeDialog(null, null, false, "bookmark");
@@ -2700,12 +2756,12 @@ $("#add-shortcut-choice").onclick = () => {
   $("#add-menu-dialog").close();
   openShortcutDialog();
 };
-function openShortcutDialog(page = activeWidgetPage, side = page === 0 ? "left" : "") {
+function openShortcutDialog(page = selectedWidgetPage(), side = page === 0 || page === DOCKER_WIDGET_PAGE ? "left" : "") {
   pendingWidgetPage = page;
   pendingWidgetSide = side;
   openWidgetDialog("shortcut", null, page);
 }
-function openWidgetSectionDialog(section = null, page = activeWidgetPage, side = page === 0 ? "left" : "") {
+function openWidgetSectionDialog(section = null, page = selectedWidgetPage(), side = page === 0 || page === DOCKER_WIDGET_PAGE ? "left" : "") {
   pendingSectionPage = page;
   pendingSectionSide = side;
   editingSectionId = section?.id || null;
@@ -2714,7 +2770,10 @@ function openWidgetSectionDialog(section = null, page = activeWidgetPage, side =
   $("#widget-section-icon").value = "";
   $("#widget-section-remove-icon").checked = false;
   $("#widget-section-remove-icon-label").hidden = !(section?.customIcon || section?.icon);
-  $("#widget-section-page").value = String(section?.page ?? page);
+  const sectionPage = section?.page ?? page;
+  $("#widget-section-docker-option").hidden = sectionPage !== DOCKER_WIDGET_PAGE &&
+    settings.docker_enabled !== "true";
+  $("#widget-section-page").value = String(sectionPage);
   $("#widget-section-width").value = String(section?.width || 4);
   $("#widget-section-collapsed").checked = Boolean(section?.collapsed);
   $("#widget-section-dialog").showModal();
@@ -2740,7 +2799,7 @@ $("#widget-section-form").onsubmit = async event => {
     ...(existing || {type: "section", width: 4, height: 1}),
     page,
     side: existing && page === existing.page ? existing.side :
-      page === 0 ? !existing && page === pendingSectionPage ? pendingSectionSide : "left" : "",
+      page === 0 || page === DOCKER_WIDGET_PAGE ? (!existing && page === pendingSectionPage ? pendingSectionSide : "left") : "",
     name: $("#widget-section-name").value.trim(),
     icon: $("#widget-section-remove-icon").checked ? "" : (existing?.icon || ""),
     width: Number($("#widget-section-width").value),
@@ -2861,18 +2920,23 @@ $("#widget-form").onsubmit = async event => {
       ? String(control?.checked ?? option.default === "true")
       : String(control?.value ?? "").trim();
   }
+  const page = Number(read("widget-page"));
+  const original = existing || cloningShortcut;
+  let side = original?.side || "";
+  if (page === 0 && !(original?.page === page && original.sectionId)) side = side || pendingWidgetSide || "left";
+  if (page === DOCKER_WIDGET_PAGE && original?.page !== page) {
+    side = (original?.side || pendingWidgetSide) === "right" ? "right" : "left";
+  }
   const widget = {
     ...(existing || {}),
     type,
     name: read("widget-name").trim(),
-    page: Number(read("widget-page")),
+    page,
     href: read("widget-href").trim(),
     width: Number(read("widget-width")),
     height: Number(read("widget-height")),
-    side: Number(read("widget-page")) === 0
-      ? existing?.side || cloningShortcut?.side || pendingWidgetSide || "left"
-      : existing?.side || cloningShortcut?.side || "",
-    sectionId: existing?.sectionId || (cloningShortcut?.page === Number(read("widget-page")) ? cloningShortcut.sectionId : "") || "",
+    side,
+    sectionId: original?.page === page && (original.side || "") === side ? original.sectionId || "" : "",
     fields,
     options,
   };
@@ -3042,6 +3106,7 @@ async function saveSettings(closeAfterSave) {
     return;
   }
   const payload = {
+    ...dockerSettingsPayload(),
     auth_username: nextAuthUsername,
     auth_password: authPassword,
     auth_current_password: authCurrentPassword,
@@ -3104,4 +3169,4 @@ function updateBackgroundSettings() {
 }
 $("#background-mode").addEventListener("change", updateBackgroundSettings);
 
-load().catch(error => alert(error.message));
+document.addEventListener("DOMContentLoaded", () => load().catch(error => alert(error.message)));

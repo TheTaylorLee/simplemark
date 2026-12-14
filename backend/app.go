@@ -393,6 +393,7 @@ func main() {
 	mux.HandleFunc("/api/nodes/reorder", reorderHandler)
 	mux.HandleFunc("/api/nodes/", nodeHandler)
 	mux.HandleFunc("/api/settings", settingsHandler)
+	mux.HandleFunc("/api/docker/", dockerHandler)
 	mux.HandleFunc("/api/widgets/catalog", widgetCatalogHandler)
 	mux.HandleFunc("/api/widgets", widgetConfigsHandler)
 	mux.HandleFunc("/api/widgets/", widgetHandler)
@@ -416,7 +417,7 @@ func main() {
 	}()
 	port := env("PORT", "8090")
 	log.Printf("Simplemark listening on http://0.0.0.0:%s", port)
-	log.Fatal(http.ListenAndServe("0.0.0.0:"+port, backupMiddleware(authenticationMiddleware(mux))))
+	log.Fatal(http.ListenAndServe("0.0.0.0:"+port, withDockerTerminal(backupMiddleware(authenticationMiddleware(mux)))))
 }
 
 func dbPageHandler(w http.ResponseWriter, r *http.Request) {
@@ -1583,7 +1584,12 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		input["widget_refresh_interval"] = strconv.Itoa(seconds)
 	}
+	if err := validateDockerSettings(input); err != nil {
+		jsonOut(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
 	allowed := map[string]bool{
+		"docker_enabled": true, "docker_log_lines": true,
 		"background": true, "background_mode": true, "background_color": true,
 		"background_opacity": true, "wallpaper_brightness": true, "glass_enabled": true, "glass_blur": true,
 		"glass_color": true, "glass_opacity": true, "bookmark_text_color": true,

@@ -7,8 +7,8 @@
   service icons, and the global refresh interval (1–3600 seconds, default 10).
   Refresh only when the tab is focused and keep existing data visible until
   updated data arrives. Widget storage and API page IDs remain
-  0 for Home and 1 through 4 for the numbered pages, preserving existing
-  layouts. Keep widget page selection, draggable order, and
+  0 for Home and 1 through 4 for the numbered pages. Page 5 is reserved for
+  the left and right widget areas on the Docker page. Keep widget page selection, draggable order, and
   resizable dimensions (one to four columns by one to three rows) synchronized
   with the API; resizing is available in the context menu and editor, not on
   card buttons. New widgets default to four by one, while Calendar defaults to
@@ -20,7 +20,8 @@
   the icon and can be cloned from its context menu. Alignment defaults to
   auto (left with text, centered without) and can be set to left, center or right.
 - The empty widget-area context menu can add a widget, section, or shortcut to
-  that page and Home placement.
+  that page and the clicked Home or Docker widget column. Dragging between the
+  Docker columns moves widgets, including sections and their contents.
 - Widget sections are non-nested containers stored with widget configurations.
   Keep their contents, placement, and collapse state persistent; moving a
   section, including through its page editor, moves its contents, while deletion
@@ -54,3 +55,10 @@
   widget-grid space. Tracearr summaries must omit bandwidth metrics; stream
   rows show the viewer, server, and played percentage as a shaded background.
   An empty Tracearr streams view displays no empty-state message.
+- Docker stack redeploy takes the same project lock as container actions. Check
+  every deployed service and replica against the same Compose source, prepare
+  all images, and recheck mounts before recreating containers. Preserve replica
+  counts and leave one-off containers out of stack redeploys.
+- Container shells use Docker exec through a same-origin WebSocket protected by
+  the app session and Docker opt-in. The shell picker accepts an executable
+  name or path and offers a line-oriented terminal for running containers.

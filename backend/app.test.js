@@ -54,6 +54,7 @@ test("bookmark settings load, save, and apply appearance values", async () => {
       return {...saved};
     },
     parseSearchSites: () => [], hexToRgba: () => "",
+    loadDockerSettings() {}, dockerSettingsPayload: () => ({}),
     updateAuthenticationControls() {}, renderBackgrounds: async () => {}, renderSearchSites() {},
     renderWidgetTypeOptions() {}, selectSettingsTab() {}, updateBackgroundSettings() {}, render() {},
     alert: message => { throw new Error(message); },
@@ -122,7 +123,9 @@ test("Home panel ordering preserves height, visibility, and numbered pages", () 
       }
       return elements.get(selector);
     },
-    document: {createElement: () => new Element(), activeElement: focused},
+    document: {createElement: () => new Element(), activeElement: focused, body: new Element()},
+    window: {location: {hash: ""}},
+    resetDockerStackState() {},
     bindWidgetPageDropTarget() {},
     bookmarkPanelHeight() {
       const height = Number(context.settings.bookmark_panel_height || 100);
@@ -171,6 +174,18 @@ test("Home panel ordering preserves height, visibility, and numbered pages", () 
   assert.equal(context.$("#page-widget-panel").hidden, false);
   assert.equal(classes.has("bookmarks-below"), false);
   assert.equal(dashboard.style.gridTemplateRows, "1fr");
+  context.settings.widget_pages = "0";
+  context.settings.docker_enabled = "true";
+  context.window.location.hash = "#docker";
+  context.renderWidgetPages();
+  assert.equal(context.$("#docker-page").hidden, false);
+  assert.equal(context.$("#docker-button").attributes["aria-current"], "page");
+  assert.equal(context.$("#home-button").hidden, false);
+  assert.equal(dashboard.hidden, true);
+  context.settings.docker_enabled = "false";
+  context.renderWidgetPages();
+  assert.equal(context.$("#docker-page").hidden, true);
+  assert.equal(dashboard.hidden, false);
 });
 
 test("primary and secondary text colors cover their UI roles", () => {
@@ -245,7 +260,7 @@ function widgetLoadingContext() {
   let now = 100000;
   const context = {
     widgets: [{id: "home", type: "sonarr", page: 0}, {id: "page", type: "radarr", page: 1}],
-    activeWidgetPage: 0, settings: {},
+    activeWidgetPage: 0, settings: {}, DOCKER_WIDGET_PAGE: 5,
     document: {
       createElement: () => new Element(), visibilityState: "visible", hasFocus: () => true,
       addEventListener: (name, callback) => { events[name] = callback; },
@@ -605,7 +620,7 @@ test("widget-area context actions use the clicked page and placement", () => {
   const shortcutStart = source.indexOf("function openShortcutDialog(");
   const shortcutEnd = source.indexOf("\nfunction openWidgetSectionDialog(", shortcutStart);
   assert.ok(menuStart >= 0 && menuEnd > menuStart && shortcutStart >= 0 && shortcutEnd > shortcutStart);
-  const panels = ["left-widget-panel", "right-widget-panel", "bottom-widget-panel", "page-widget-panel"].map(id => {
+  const panels = ["left-widget-panel", "right-widget-panel", "bottom-widget-panel", "page-widget-panel", "docker-right-widget-panel"].map(id => {
     const panel = new Element();
     panel.id = id;
     return panel;
@@ -613,7 +628,7 @@ test("widget-area context actions use the clicked page and placement", () => {
   let actions = [];
   const calls = [];
   const context = {
-    activeWidgetPage: 0, pendingWidgetPage: 0, pendingWidgetSide: "left",
+    activeWidgetPage: 0, pendingWidgetPage: 0, pendingWidgetSide: "left", DOCKER_WIDGET_PAGE: 5,
     document: {querySelectorAll: () => panels},
     showWidgetContextMenu: (_event, nextActions) => { actions = nextActions; },
     openWidgetTypeDialog: (page, side) => calls.push(["widget", page, side]),
@@ -645,6 +660,10 @@ test("widget-area context actions use the clicked page and placement", () => {
   actions.forEach(action => action.run());
   assert.deepEqual(calls.slice(-3), [["widget", 2, ""], ["section", 2, ""], ["shortcut", 2, ""]]);
   assert.equal(context.pendingWidgetPage, 2);
+  openMenu(panels[4]);
+  assert.deepEqual(Array.from(actions, action => action.label), ["Add widget", "Add widget section", "Add widget shortcut"]);
+  actions.forEach(action => action.run());
+  assert.deepEqual(calls.slice(-3), [["widget", 5, "right"], ["section", 5, "right"], ["shortcut", 5, "right"]]);
   assert.equal(openMenu(panels[1], null, true), false);
 });
 
@@ -847,7 +866,7 @@ test("individual section toggles update the page action when all sections agree"
       {id: "one", type: "section", page: 0, name: "First", collapsed: true},
       {id: "two", type: "section", page: 0, name: "Second", collapsed: true},
     ],
-    activeWidgetPage: 0, collapseAllSectionsNextByPage: new Map(), updatingAllSections: false,
+    activeWidgetPage: 0, DOCKER_WIDGET_PAGE: 5, collapseAllSectionsNextByPage: new Map(), updatingAllSections: false,
     updateWidget: async section => {
       context.widgets = context.widgets.map(widget => widget.id === section.id ? section : widget);
     },
@@ -1064,7 +1083,7 @@ test("section editor uploads, clears and retries a failed new icon without creat
   assert.ok(start >= 0 && end > start);
   const elements = Object.fromEntries([
     "#widget-section-title", "#widget-section-name", "#widget-section-icon", "#widget-section-remove-icon",
-    "#widget-section-remove-icon-label", "#widget-section-page", "#widget-section-width", "#widget-section-collapsed",
+    "#widget-section-remove-icon-label", "#widget-section-docker-option", "#widget-section-page", "#widget-section-width", "#widget-section-collapsed",
     "#widget-section-dialog", "#add-section-choice", "#widget-section-form",
   ].map(selector => [selector, new Element()]));
   elements["#widget-section-icon"].files = [];
@@ -1075,7 +1094,7 @@ test("section editor uploads, clears and retries a failed new icon without creat
   const alerts = [];
   let failUpload = true;
   const context = {
-    $: selector => elements[selector], widgets: [], editingSectionId: null, activeWidgetPage: 0,
+    $: selector => elements[selector], widgets: [], editingSectionId: null, activeWidgetPage: 0, settings: {}, DOCKER_WIDGET_PAGE: 5, selectedWidgetPage: () => 0,
     pendingSectionPage: 0, pendingSectionSide: "left",
     alert: message => alerts.push(message),
     api: async (url, options) => {
@@ -1303,7 +1322,7 @@ test("header actions open settings and add dialogs and close the menu", async ()
   const elements = Object.fromEntries([
     "#settings-button", "#mobile-actions-button", ".actions",
     "#add-button", "#add-menu-button", "#sections-toggle-button", "#sections-menu-button",
-    "#settings-dialog", "#add-menu-dialog",
+    "#settings-dialog", "#add-menu-dialog", "#add-bookmark-choice", "#add-folder-choice", "#add-section-choice", "#add-shortcut-choice",
   ].map(selector => [selector, new Element()]));
   const openClasses = new Set();
   elements[".actions"].classList = {
@@ -1320,6 +1339,7 @@ test("header actions open settings and add dialogs and close the menu", async ()
   let documentClick;
   let settingsOpened = 0;
   let addOpened = 0;
+  let page = 0;
   elements["#settings-dialog"].showModal = () => { settingsOpened++; };
   elements["#add-menu-dialog"].showModal = () => { addOpened++; };
   const context = {
@@ -1327,6 +1347,7 @@ test("header actions open settings and add dialogs and close the menu", async ()
     document: { addEventListener: (_, handler) => { documentClick = handler; } },
     openSettings: async () => {},
     toggleAllWidgetSections: () => {},
+    selectedWidgetPage: () => page, DOCKER_WIDGET_PAGE: 5,
   };
   vm.createContext(context);
   vm.runInContext(source.slice(start, end) + source.slice(addStart, addEnd), context);
@@ -1343,6 +1364,16 @@ test("header actions open settings and add dialogs and close the menu", async ()
   elements["#add-menu-button"].onclick();
   elements["#add-menu-button"].closeMenu();
   assert.equal(addOpened, 2);
+  assert.equal(elements["#add-bookmark-choice"].hidden, false);
+  page = 2;
+  elements["#add-button"].onclick();
+  assert.equal(elements["#add-bookmark-choice"].hidden, true);
+  assert.equal(elements["#add-folder-choice"].hidden, true);
+  assert(!elements["#add-section-choice"].hidden);
+  page = 5;
+  elements["#add-menu-button"].onclick();
+  assert(!elements["#add-section-choice"].hidden);
+  assert(!elements["#add-shortcut-choice"].hidden);
   assert.equal(openClasses.has("is-open"), false);
   toggle();
   documentClick({ target: { closest: () => null } });
@@ -1385,4 +1416,61 @@ test("clicking page content clears search while clicks in search controls preser
   documentClick({target: new ClickTarget("#search")});
   assert.equal(elements["#search"].value, "keep");
   assert.equal(timers.length, 0);
+});
+
+test("closing redeploy progress leaves service and stack jobs running", async () => {
+  const source = fs.readFileSync(path.join(__dirname, "static", "docker.js"), "utf8");
+  const start = source.indexOf("function showDockerRedeployProgress(");
+  const end = source.indexOf("\nconst dockerShellPicker", start);
+  const elements = new Map();
+  const select = selector => {
+    if (!elements.has(selector)) elements.set(selector, new Element());
+    return elements.get(selector);
+  };
+  const dialog = select("#docker-redeploy-dialog");
+  dialog.showModal = () => { dialog.open = true; };
+  const log = select("#docker-redeploy-log");
+  log.scrollHeight = log.scrollTop = log.clientHeight = 0;
+  const requests = [];
+  const timers = [];
+  const context = {
+    $: select,
+    confirm: () => true,
+    dockerActionMessage: "",
+    dockerPendingActions: new Map(),
+    dockerProjectKey: container => container.project,
+    refreshDockerPage() {},
+    setTimeout: callback => timers.push(callback),
+    async api(path, options) {
+      requests.push(path);
+      return options?.method === "POST" ?
+        { id: "42", state: "running", progress: ["Checking existing mounts…"] } :
+        { id: "42", state: "completed", progress: ["Recreating containers…"] };
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end), context);
+
+  const container = { id: "container", name: "demo-web", project: "demo", service: "web" };
+  for (const action of ["redeploy", "redeploy-stack"]) {
+    const operation = context.performDockerAction(container, action);
+    await new Promise(setImmediate);
+    assert.equal(dialog.open, true);
+    assert.equal(log.textContent, "Checking existing mounts…");
+    assert.equal(select("#docker-redeploy-title").textContent,
+      action === "redeploy" ? "Redeploy demo/web" : "Redeploy demo");
+
+    dialog.open = false;
+    timers.shift()();
+    await operation;
+
+    assert.equal(dialog.open, false);
+    assert.equal(log.textContent, "Checking existing mounts…");
+    assert.deepEqual(requests.splice(0), [
+      "/api/docker/containers/container/" + action,
+      "/api/docker/jobs/42",
+    ]);
+    assert.equal(context.dockerPendingActions.size, 0);
+    assert.match(select("#docker-status").textContent, /Operation completed/);
+  }
 });
