@@ -500,6 +500,21 @@ dialog input[type="range"] { padding: 0; }
 #background-image-settings { display: grid; gap: 8px; }
 .settings-panel section > button { justify-self: start; }
 .settings-panel[hidden] { display: none; }
+.widget-option-with-tooltip { position: relative; }
+.widget-option-tooltip {
+  position: absolute;
+  z-index: 1;
+  inset-inline: 0;
+  bottom: 100%;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #20232c;
+  color: #fff;
+  visibility: hidden;
+  pointer-events: none;
+}
+.widget-option-with-tooltip:hover .widget-option-tooltip,
+.widget-option-with-tooltip:focus-within .widget-option-tooltip { visibility: visible; }
 .settings-help { margin: 0; color: rgba(255,255,255,.75); }
 dialog button.danger-button {
   justify-self: start;
@@ -706,7 +721,7 @@ dialog button.danger-button:hover { background: rgba(153,27,27,.65); }
   text-decoration: none;
   white-space: nowrap;
 }
-.service-widget-title:hover { text-decoration: underline; }
+a.service-widget-title:hover { text-decoration: underline; }
 .service-widget-data {
   flex: 1;
   display: grid;
@@ -716,6 +731,27 @@ dialog button.danger-button:hover { background: rgba(153,27,27,.65); }
   min-height: 0;
 }
 .service-widget-data.widget-fields-centered { align-content: center; }
+.disk-space-usage {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  font-size: calc(var(--widget-font-size) * .75);
+}
+.disk-space-usage progress {
+  appearance: none;
+  width: 100%;
+  height: 7px;
+  border: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background: rgba(255,255,255,.14);
+  accent-color: #38bdf8;
+}
+.disk-space-usage progress::-webkit-progress-bar { background: transparent; }
+.disk-space-usage progress::-webkit-progress-value { background: #38bdf8; }
+.disk-space-usage progress::-moz-progress-bar { background: #38bdf8; }
 .widget-value {
   display: grid;
   gap: 1px;
@@ -809,7 +845,7 @@ dialog button.danger-button:hover { background: rgba(153,27,27,.65); }
   text-align: left;
 }
 @container (max-width: 180px) {
-  .service-widget-title { display: none; }
+  .service-widget-title:not(.disk-space-label) { display: none; }
   .service-widget-header { justify-content: flex-start; }
   .calendar-day { font-size: clamp(9px, calc(var(--widget-font-size) * .6), 12px); }
 }

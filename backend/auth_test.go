@@ -498,3 +498,67 @@ func TestLoginReportsInvalidEncryptionMetadata(t *testing.T) {
 		t.Fatalf("invalid encryption metadata returned %d", response.Code)
 	}
 }
+
+func TestLoginRepairsDamagedWidgetConfiguration(t *testing.T) {
+	store := setupAuthTestStore(t)
+	setupCredentials(t, "admin", "password")
+	if err := store.Update(func(state *AppState) error {
+		widgets := []WidgetConfig{
+			{ID: "disk", Type: "disk-space", Name: "Media", Width: 4, Height: 1,
+				Options: map[string]string{"mount_path": "/media", "show_free": "false", "show_used": "false"}},
+			{ID: "service", Type: "seerr", Name: "Service", Width: 4, Height: 1,
+				Options: map[string]string{"api_key": "healthy-key"}},
+		}
+		if err := saveWidgetConfigs(state, widgets); err != nil {
+			return err
+		}
+		var stored []WidgetConfig
+		if err := json.Unmarshal([]byte(state.Settings[widgetSettingsKey]), &stored); err != nil {
+			return err
+		}
+		stored[1].Href = widgetEncryptionPrefix + "invalid"
+		stored[1].Options["endpoint"] = "https://unencrypted.example"
+		raw, err := json.Marshal(stored)
+		if err != nil {
+			return err
+		}
+		state.Settings[widgetSettingsKey] = `[{"id":"damaged","options":[]},` + string(raw[1:])
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	authSessions.clear()
+	store.setEncryptionKey(nil)
+	original := store.Snapshot().Settings[widgetSettingsKey]
+	form := url.Values{"username": {"admin"}, "password": {"wrong"}}
+	request := httptest.NewRequest(http.MethodPost, "/login", strings.NewReader(form.Encode()))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	response := httptest.NewRecorder()
+	loginHandler(response, request)
+	if response.Code != http.StatusUnauthorized || store.Snapshot().Settings[widgetSettingsKey] != original {
+		t.Fatal("an unsuccessful login modified widget settings")
+	}
+
+	loginTestCredentials(t, "admin", "password")
+	state := store.Snapshot()
+	widgets, err := widgetConfigs(state)
+	if err != nil || len(widgets) != 2 {
+		t.Fatalf("expected two recovered widgets: %v", err)
+	}
+	if widgets[0].ID != "disk" || widgets[0].Options["mount_path"] != "/media" ||
+		widgets[0].Options["show_free"] != "false" || len(diskSpaceFields(widgets[0])) != 0 {
+		t.Fatal("legacy Disk Space options were not preserved")
+	}
+	service := widgets[1]
+	if service.ID != "service" || service.Options["api_key"] != "healthy-key" ||
+		service.Href != "" || service.Options["endpoint"] != "" {
+		t.Fatal("recovery did not preserve the valid credential and clear only unreadable values")
+	}
+	if strings.Contains(state.Settings[widgetSettingsKey], "healthy-key") {
+		t.Fatal("recovery persisted a plaintext credential")
+	}
+	if err := validateEncryptedWidgetFields(state.Settings[widgetSettingsKey]); err != nil {
+		t.Fatalf("recovered settings are not backup compatible: %v", err)
+	}
+}

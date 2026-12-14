@@ -50,6 +50,7 @@ type WidgetOption struct {
 	Required bool     `json:"required,omitempty"`
 	Secret   bool     `json:"secret,omitempty"`
 	Default  string   `json:"default,omitempty"`
+	Tooltip  string   `json:"tooltip,omitempty"`
 	Choices  []string `json:"choices,omitempty"`
 	Min      float64  `json:"min,omitempty"`
 	Max      float64  `json:"max,omitempty"`
@@ -86,19 +87,20 @@ type WidgetConfig struct {
 }
 
 type WidgetData struct {
-	Weather        *weatherForecast `json:"weather,omitempty"`
-	Fields         []WidgetValue    `json:"fields"`
-	Items          []WidgetValue    `json:"items,omitempty"`
-	EmbedURL       string           `json:"embedUrl,omitempty"`
-	Message        string           `json:"message,omitempty"`
-	Error          string           `json:"error,omitempty"`
-	Layout         string           `json:"layout,omitempty"`
-	CalendarView   string           `json:"calendarView,omitempty"`
-	FirstDayInWeek string           `json:"firstDayInWeek,omitempty"`
-	MaxEvents      int              `json:"maxEvents,omitempty"`
-	ShowTime       bool             `json:"showTime,omitempty"`
-	Timezone       string           `json:"timezone,omitempty"`
-	MediaControl   bool             `json:"mediaControl,omitempty"`
+	DiskUsedPercent *float64         `json:"diskUsedPercent,omitempty"`
+	Weather         *weatherForecast `json:"weather,omitempty"`
+	Fields          []WidgetValue    `json:"fields"`
+	Items           []WidgetValue    `json:"items,omitempty"`
+	EmbedURL        string           `json:"embedUrl,omitempty"`
+	Message         string           `json:"message,omitempty"`
+	Error           string           `json:"error,omitempty"`
+	Layout          string           `json:"layout,omitempty"`
+	CalendarView    string           `json:"calendarView,omitempty"`
+	FirstDayInWeek  string           `json:"firstDayInWeek,omitempty"`
+	MaxEvents       int              `json:"maxEvents,omitempty"`
+	ShowTime        bool             `json:"showTime,omitempty"`
+	Timezone        string           `json:"timezone,omitempty"`
+	MediaControl    bool             `json:"mediaControl,omitempty"`
 }
 
 type WidgetValue struct {
@@ -137,7 +139,7 @@ var widgetTypeNames = []widgetTypeName{
 	{"authentik", "Authentik", "Security"}, {"autobrr", "Autobrr", "Media"}, {"azuredevops", "Azure DevOps", "Development"},
 	{"backrest", "Backrest", "System"}, {"bazarr", "Bazarr", "Media"}, {"booklore", "Booklore", "Media"},
 	{"bookorbit", "BookOrbit", "Media"}, {"caddy", "Caddy", "Network"},
-	{"calendar", "Calendar", "General"}, {"weather", "Weather", "General"}, {"calibre-web", "Calibre-Web", "Media"}, {"changedetectionio", "ChangeDetection.io", "System"},
+	{"disk-space", "Disk Space", "System"}, {"calendar", "Calendar", "General"}, {"weather", "Weather", "General"}, {"calibre-web", "Calibre-Web", "Media"}, {"changedetectionio", "ChangeDetection.io", "System"},
 	{"channelsdvrserver", "Channels DVR Server", "Media"}, {"cloudflared", "Cloudflared", "Network"},
 	{"coin-market-cap", "Coin Market Cap", "Finance"}, {"crowdsec", "CrowdSec", "Security"}, {"customapi", "Custom API", "General"},
 	{"deluge", "Deluge", "Downloads"}, {"develancacheui", "DeveLanCacheUI", "Network"}, {"diskstation", "DiskStation", "Storage"},
@@ -533,7 +535,7 @@ var basicAuthWidgetTypes = map[string]bool{
 
 var unauthenticatedWidgetTypes = map[string]bool{
 	"calendar": true, "feed": true, "gamedig": true, "iframe": true,
-	"mjpeg": true, "stocks": true, "weather": true,
+	"disk-space": true, "mjpeg": true, "stocks": true, "weather": true,
 }
 
 func widgetUsesBasicAuth(widgetType string) bool {
@@ -745,6 +747,9 @@ func saveWidgetConfigs(state *AppState, widgets []WidgetConfig) error {
 
 func sanitizedWidget(widget WidgetConfig) WidgetConfig {
 	copy := widget
+	if widget.Type == "disk-space" {
+		copy.Fields = diskSpaceFields(widget)
+	}
 	copy.Options = make(map[string]string, len(widget.Options))
 	for key, value := range widget.Options {
 		if widgetOptionIsSecret(widget.Type, key) {
@@ -1287,7 +1292,7 @@ func widgetSourceOptionName(widgetType string) string {
 		return "src"
 	case "mjpeg":
 		return "stream"
-	case "azuredevops", "cloudflared", "coin-market-cap", "jdownloader", "nextdns", "shortcut", "stocks", "tailscale", "weather":
+	case "azuredevops", "cloudflared", "coin-market-cap", "disk-space", "jdownloader", "nextdns", "shortcut", "stocks", "tailscale", "weather":
 		return ""
 	default:
 		return "endpoint"
@@ -1475,6 +1480,19 @@ func decodeWidgetInput(w http.ResponseWriter, r *http.Request, input *WidgetConf
 	if err := json.NewDecoder(r.Body).Decode(input); err != nil {
 		return errors.New("Invalid widget JSON")
 	}
+	// Record an explicit empty selection without changing the defaults for earlier widgets.
+	if input.Type == "disk-space" && input.Fields != nil && len(input.Fields) == 0 {
+		if input.Options == nil {
+			input.Options = make(map[string]string)
+		}
+		_, hasUsed := input.Options["show_used"]
+		_, hasFree := input.Options["show_free"]
+		_, hasTotal := input.Options["show_total"]
+		if !hasUsed && !hasFree && !hasTotal {
+			input.Options["show_used"] = "false"
+			input.Options["show_free"] = "false"
+		}
+	}
 	return nil
 }
 
@@ -1528,6 +1546,9 @@ func validateWidgetConfig(widget WidgetConfig) error {
 		return errors.New("Shortcut href is required")
 	}
 	if href := strings.TrimSpace(widget.Href); href != "" {
+		if widget.Type == "disk-space" {
+			return errors.New("Disk Space widgets do not support links")
+		}
 		parsed, err := url.Parse(href)
 		if err != nil || !validBookmarkURL(href) || parsed.User != nil {
 			return errors.New("Widget href must be an absolute HTTP or HTTPS URL without credentials")
@@ -1571,7 +1592,14 @@ func validateWidgetConfig(widget WidgetConfig) error {
 			}
 		}
 	}
+	diskFieldPaths := make(map[string]bool)
 	for _, field := range widget.Fields {
+		if widget.Type == "disk-space" {
+			if !containsString([]string{"used", "free", "total"}, field.Path) || diskFieldPaths[field.Path] {
+				return errors.New("Disk Space fields must contain unique Used, Free, or Total entries")
+			}
+			diskFieldPaths[field.Path] = true
+		}
 		if strings.TrimSpace(field.Label) == "" || len(field.Label) > 60 || strings.TrimSpace(field.Path) == "" || len(field.Path) > 200 {
 			return errors.New("Each widget field needs a label and a JSON path")
 		}
@@ -1643,6 +1671,9 @@ func validateWidgetConfig(widget WidgetConfig) error {
 				break
 			}
 		}
+		if !known && widget.Type == "disk-space" && legacyDiskSpaceVisibilityOption(key) {
+			known = value == "" || value == "true" || value == "false"
+		}
 		if !known && widget.Type == "komodo" && key == "mode" {
 			known = containsString([]string{"containers", "stacks", "summary"}, value)
 		}
@@ -1662,6 +1693,10 @@ func validateWidgetConfig(widget WidgetConfig) error {
 	if widget.Type == "customapi" && widget.Options["display"] == "dynamic-list" &&
 		(strings.TrimSpace(widget.Options["name_path"]) == "" || strings.TrimSpace(widget.Options["label_path"]) == "") {
 		return errors.New("Dynamic-list display requires name and value JSON paths")
+	}
+	if widget.Type == "disk-space" {
+		_, err := diskSpaceOptionsFromWidget(widget)
+		return err
 	}
 	if widget.Type == "weather" {
 		_, err := weatherOptionsFromWidget(widget)

@@ -526,7 +526,7 @@ function referenceURL(rawURL) {
 }
 
 function widgetServiceURL(widget) {
-  return referenceURL(widget?.href);
+  return widget?.type === "disk-space" ? "" : referenceURL(widget?.href);
 }
 
 async function copyReferenceLink(rawURL) {
@@ -584,7 +584,7 @@ function renderWidget(widget) {
     event.preventDefault();
     event.stopPropagation();
     showWidgetContextMenu(event, [
-      copyLinkAction(widget.href),
+      ...(widget.type === "disk-space" ? [] : [copyLinkAction(widget.href)]),
       {label: shortcut ? "Edit shortcut" : "Edit widget", run: () => openWidgetDialog(widget.type, widget)},
       ...(shortcut ? [{label: "Clone shortcut", run: () => openWidgetDialog(
         widget.type, {...widget, side: card.parentElement?.dataset.widgetSide || widget.side}, widget.page, true,
@@ -682,7 +682,7 @@ function renderWidget(widget) {
     icon.textContent = widget.name.trim().slice(0, 1).toUpperCase();
     const serviceIcon = document.createElement("img");
     serviceIcon.alt = "";
-    const iconURL = `/api/widgets/${encodeURIComponent(widget.id)}/icon?style=${encodeURIComponent(settings.widget_icon_style || "colored")}&v=${encodeURIComponent(widget.customIcon || "global")}`;
+    const iconURL = `/api/widgets/${encodeURIComponent(widget.id)}/icon?style=${encodeURIComponent(settings.widget_icon_style || "colored")}&v=${encodeURIComponent(widget.customIcon || (widget.type === "disk-space" ? "disk-space" : "global"))}`;
     serviceIcon.src = iconURL;
     serviceIcon.onload = () => {
       if (icon.isConnected) icon.replaceChildren(serviceIcon);
@@ -692,13 +692,16 @@ function renderWidget(widget) {
         if (serviceIcon.isConnected) serviceIcon.src = `${iconURL}&retry=${retry}`;
       }, delay);
     }
-    const title = document.createElement("a");
+    const title = document.createElement(widget.type === "disk-space" ? "span" : "a");
     title.className = "service-widget-title";
+    title.classList.toggle("disk-space-label", widget.type === "disk-space");
     title.textContent = widget.name;
-    title.href = serviceURL || "#";
-    if (!serviceURL) title.addEventListener("click", event => event.preventDefault());
-    title.target = "_blank";
-    title.rel = "noopener noreferrer";
+    if (widget.type !== "disk-space") {
+      title.href = serviceURL || "#";
+      if (!serviceURL) title.addEventListener("click", event => event.preventDefault());
+      title.target = "_blank";
+      title.rel = "noopener noreferrer";
+    }
     title.title = widget.name;
     header.append(icon, title);
     card.appendChild(header);
@@ -1159,6 +1162,19 @@ function renderWidgetValues(target, data) {
       value.appendChild(additional);
     }
     target.appendChild(value);
+  }
+  if (target.dataset.widgetType === "disk-space" && Number.isFinite(data.diskUsedPercent)) {
+    const row = document.createElement("div");
+    row.className = "disk-space-usage";
+    const bar = document.createElement("progress");
+    bar.max = 100;
+    bar.value = data.diskUsedPercent;
+    bar.setAttribute("aria-label", "Disk space used");
+    const percentage = document.createElement("span");
+    percentage.textContent = `${Math.round(bar.value * 10) / 10}%`;
+    percentage.setAttribute("aria-hidden", "true");
+    row.append(bar, percentage);
+    target.appendChild(row);
   }
   if (!target.childElementCount && !(target.dataset.widgetType === "tracearr" && data.layout === "tracearr-streams")) {
     target.textContent = "No fields configured.";
@@ -2295,7 +2311,15 @@ function addWidgetFormControl(parent, option, value = "") {
   if (isCheckbox) {
     label.className = "widget-option-checkbox";
   } else {
-    label.textContent = option.label;
+    const caption = document.createElement("span");
+    caption.textContent = option.label;
+    if (option.tooltip) {
+      const helpIcon = document.createElement("span");
+      helpIcon.setAttribute("aria-hidden", "true");
+      helpIcon.textContent = " ⓘ";
+      caption.appendChild(helpIcon);
+    }
+    label.appendChild(caption);
   }
   const input = document.createElement(
     isPeekable ? "input" : option.type === "select" ? "select" :
@@ -2350,6 +2374,17 @@ function addWidgetFormControl(parent, option, value = "") {
   if (option.required && !(option.secret && editingWidgetId)) input.required = true;
   if (option.secret && editingWidgetId) {
     input.placeholder = "Leave blank to keep the saved value";
+  }
+  if (option.tooltip) {
+    const tooltip = document.createElement("span");
+    tooltip.className = "widget-option-tooltip";
+    tooltip.id = `widget-option-tooltip-${option.name}`;
+    tooltip.setAttribute("role", "tooltip");
+    tooltip.textContent = option.tooltip;
+    input.setAttribute("aria-label", option.label);
+    input.setAttribute("aria-describedby", tooltip.id);
+    label.classList.add("widget-option-with-tooltip");
+    label.appendChild(tooltip);
   }
   parent.appendChild(label);
 }
@@ -2553,7 +2588,7 @@ function openWidgetDialog(type, widget = null, page = pendingWidgetPage, clone =
   formFields.replaceChildren();
 
   const nameLabel = document.createElement("label");
-  nameLabel.textContent = type === "shortcut" ? "Shortcut name" : "Widget name";
+  nameLabel.textContent = type === "disk-space" ? "Label" : type === "shortcut" ? "Shortcut name" : "Widget name";
   const nameInput = document.createElement("input");
   nameInput.name = "widget-name";
   let name = clone ? "Clone " : "";
@@ -2577,7 +2612,7 @@ function openWidgetDialog(type, widget = null, page = pendingWidgetPage, clone =
   hrefInput.placeholder = "https://service.example";
   hrefInput.value = widget?.href || "";
   hrefLabel.appendChild(hrefInput);
-  formFields.appendChild(hrefLabel);
+  if (type !== "disk-space") formFields.appendChild(hrefLabel);
 
   const layout = document.createElement("div");
   layout.className = "widget-layout-fields";

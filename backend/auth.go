@@ -540,7 +540,16 @@ func initializeEncryption(username, password string, setup bool) ([]byte, error)
 		if (state.Settings["auth_enabled"] == "true") == setup || state.Settings["auth_crypto_version"] != "" {
 			return fmt.Errorf("authentication state changed during initialization")
 		}
-		encrypted, err := encodeWidgetFields(state.Settings[widgetSettingsKey], key, true)
+		raw := state.Settings[widgetSettingsKey]
+		if widgets, damaged := recoverWidgetRecords(raw); damaged {
+			recovered, err := json.Marshal(widgets)
+			if err != nil {
+				return err
+			}
+			raw = string(recovered)
+			log.Printf("recovered damaged widget configuration during authentication setup or upgrade")
+		}
+		encrypted, err := encodeWidgetFields(raw, key, true)
 		if err != nil {
 			return err
 		}
@@ -566,7 +575,12 @@ func initializeEncryption(username, password string, setup bool) ([]byte, error)
 
 func unlockAndNormalize(key []byte) error {
 	appStore.setEncryptionKey(key)
-	if err := appStore.Update(normalizeStoredWidgetConfigs); err != nil {
+	if err := appStore.Update(func(state *AppState) error {
+		if err := repairWidgetConfiguration(state, key); err != nil {
+			return err
+		}
+		return normalizeStoredWidgetConfigs(state)
+	}); err != nil {
 		appStore.setEncryptionKey(nil)
 		return err
 	}
