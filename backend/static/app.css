@@ -1266,8 +1266,11 @@ body.widget-dragging .widget-area:not([hidden]) > div > .widget-column:empty {
   }
   body:not(.widget-dragging) #docker-page .empty-widget-area { display: none; }
 }
-.docker-active .search-wrap, .header-actions #add-button[hidden], .header-actions #sections-toggle-button[hidden],
+.header-actions #add-button[hidden], .header-actions #sections-toggle-button[hidden],
 #add-menu-button[hidden], #sections-menu-button[hidden] { display: none; }
+@media (min-width: 701px) and (max-width: 820px) {
+  #docker-page { padding-top: 130px; }
+}
 @media (min-width: 701px) {
   .topbar:has(.docker-button:not([hidden])) {
     grid-template-columns: auto auto auto minmax(0, 1fr) auto;

@@ -1,6 +1,7 @@
 # Changelog
 
 ## v2.1.0
+- Restored the shared search bar on the Docker page.
 - Fixed login with legacy Disk Space options and added recovery for unreadable widget records and credentials.
 - Added a Disk Space widget with themed drive icons, a usage bar, and sortable Used, Free, and Total fields for one mounted disk.
 - Clarified the Docker restart icon, applied appearance text colors to the Docker page, and softened glass borders.
