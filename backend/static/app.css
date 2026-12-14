@@ -980,7 +980,8 @@ dialog button.danger-button:hover { background: rgba(153,27,27,.65); }
   #dashboard-shell.widget-page-active .widget-page-grid {
     grid-template-columns: repeat(8, minmax(0, 1fr));
   }
-  #dashboard-shell.widget-page-active .widget-page-grid .service-widget:not(.shortcut) {
+  #dashboard-shell.widget-page-active .widget-page-grid .service-widget:not(.shortcut),
+  #docker-page .widget-column .service-widget:not(.shortcut) {
     grid-column: 1 / -1;
   }
 }
@@ -1060,4 +1061,161 @@ body.widget-dragging .widget-area:not([hidden]) > div > .widget-column:empty {
 
 @container (max-width: 250px) {
   .weather-temperatures { font-size: max(12px, .9em); }
+}
+
+#docker-page[hidden], #dashboard-shell[hidden] { display: none; }
+#docker-page {
+  display: grid;
+  grid-template-areas: "left containers right";
+  grid-template-columns: minmax(190px, 1fr) minmax(0, 3fr) minmax(190px, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  flex: 1;
+  gap: 16px;
+  overflow: auto;
+  width: min(1720px, 100%);
+  margin: 0 auto;
+  height: 100%;
+  min-height: 0;
+  padding: 76px clamp(12px, 3vw, 28px) 60px;
+}
+#docker-page .dashboard-panel { padding: 16px; }
+#docker-page h1, #docker-page h2, #docker-page h3 { margin: 0; }
+.docker-project { padding: 12px; border: 1px solid rgba(255,255,255,.18); border-radius: 8px; }
+#docker-left-widget-panel { grid-area: left; }
+#docker-right-widget-panel { grid-area: right; }
+#docker-page .widget-column { min-height: 48px; }
+.docker-containers-panel {
+  grid-area: containers;
+  container: docker-containers / inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.docker-containers-panel > :not(#docker-containers) { flex-shrink: 0; }
+.docker-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+#docker-status { margin: 8px 0; overflow-wrap: anywhere; }
+#docker-containers {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.docker-project summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+.docker-rows { list-style: none; margin: 8px 0 0; padding: 0; }
+.docker-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 5px 0;
+  border-top: 1px solid rgba(255,255,255,.13);
+  overflow-wrap: anywhere;
+}
+.docker-image, .docker-state small { font-size: .82em; }
+.docker-container-name, .docker-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 8px;
+  min-width: 0;
+}
+.docker-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+#docker-page > .dashboard-panel button {
+  padding: 6px 9px;
+  color: inherit;
+  background: rgba(255,255,255,.12);
+  border: 1px solid rgba(255,255,255,.2);
+  border-radius: 6px;
+  cursor: pointer;
+}
+#docker-page > .dashboard-panel button:disabled { opacity: .48; cursor: default; }
+#docker-page .dashboard-panel .docker-action-button {
+  display: grid;
+  place-items: center;
+  inline-size: 28px;
+  block-size: 28px;
+  padding: 0;
+}
+.docker-action-button .action-icon { width: 16px; height: 16px; }
+.docker-actions .docker-action-button:disabled { pointer-events: none; }
+#docker-log-dialog {
+  width: min(94vw, 1440px);
+  max-width: none;
+  height: 88dvh;
+  max-height: none;
+}
+#docker-log-dialog form {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+}
+.docker-log-heading { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+.docker-log-heading h2 { min-width: 0; overflow-wrap: anywhere; }
+.docker-log-heading button { flex: none; }
+#docker-log-content {
+  min-height: 0;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid rgba(255,255,255,.15);
+  border-radius: 8px;
+  background: rgba(0,0,0,.24);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@container docker-containers (max-width: 500px) {
+  .docker-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .docker-container-name { grid-column: 1 / -1; }
+}
+@container docker-containers (max-width: 270px) {
+  .docker-row { grid-template-columns: minmax(0, 1fr); }
+}
+@media (min-width: 1041px) {
+  #docker-left-widget-list, #docker-right-widget-list { min-height: 100%; height: 100%; }
+  #docker-page .widget-area > div > .widget-column { min-height: 100%; }
+}
+@media (max-width: 1040px) {
+  #docker-page {
+    grid-template-areas: "containers containers" "left right";
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: minmax(min(250px, 55vh), 1fr) auto;
+  }
+  body:not(.widget-dragging) #docker-page .empty-widget-area { display: none; }
+}
+.docker-active .search-wrap, .header-actions #add-button[hidden], .header-actions #sections-toggle-button[hidden],
+#add-menu-button[hidden], #sections-menu-button[hidden] { display: none; }
+.docker-button[aria-current] { background: rgba(255,255,255,.18); }
+@media (min-width: 701px) {
+  .topbar:has(.docker-button:not([hidden])) {
+    grid-template-columns: auto auto auto minmax(0, 1fr) auto;
+  }
+  .topbar:has(.docker-button:not([hidden])) #home-button { grid-column: 2; }
+  .topbar:has(.docker-button:not([hidden])) .widget-page-nav { grid-column: 3; }
+  .topbar:has(.docker-button:not([hidden])) .header-actions { grid-column: 5; }
+}
+@media (max-width: 700px) {
+  #docker-page {
+    height: auto;
+    padding-top: 14px;
+    grid-template-areas: "containers" "left" "right";
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(min(230px, 55vh), 1fr) auto auto;
+  }
+  .docker-active .widget-page-nav { min-width: 0; flex-wrap: wrap; }
+  .topbar:has(.docker-button:not([hidden])) {
+    grid-template-columns: 34px 34px minmax(0, 1fr) auto;
+    grid-template-areas: "docker home pages actions" "search search search search";
+  }
+  .docker-button { grid-area: docker; }
+  .docker-active .topbar:has(.docker-button:not([hidden])) {
+    grid-template-columns: 34px 34px minmax(0, 1fr) 84px;
+  }
+  .docker-active .header-actions #add-button:not([hidden]) { display: grid; }
+  .docker-active #add-menu-button,
+  .docker-active .header-actions #sections-toggle-button { display: none; }
+  .docker-active #sections-menu-button:not([hidden]) { display: block; }
 }

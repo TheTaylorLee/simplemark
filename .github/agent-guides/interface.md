@@ -1,7 +1,7 @@
 # Appearance and interface
 
-- The home button returns to the main page and is shown only when additional
-  widget pages are enabled.
+- The home button returns to the main page and is shown when additional
+  widget pages or the Docker tab are enabled. The Docker icon precedes Home.
 - The Home bookmark panel keeps its centered width and defaults to full height.
   Its height is adjustable from Settings → Bookmarks or a resize option in the
   bookmark-area context menu (not on folder or shortcut menus). Reducing the
@@ -17,7 +17,7 @@
 - Selecting a background, default icon, or webpage tab icon uploads it
   immediately. Custom widget and section icons upload when their settings are
   saved.
-- Respect the separate General, Appearance, Bookmarks, Search, and Widgets
+- Respect the separate General, Appearance, Bookmarks, Docker, Search, and Widgets
   settings tabs. General controls numbered widget pages; bookmark-related
   actions and settings belong in Bookmarks.
 - On the main page, keep bookmarks centered with transparent widget areas to

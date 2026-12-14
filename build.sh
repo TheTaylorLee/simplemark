@@ -1,5 +1,15 @@
-# Notes for the developer agent ignore everything below this line.
-docker build -t simplemark:test .
-docker run --name simplemark-test --network talnet -p 2222:8090 -v /home/taylor/github/simplemark/data:/data simplemark:test
-docker stop simplemark-test
-docker rm simplemark-test
+#!/bin/sh
+set -e
+
+workspace=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+
+if docker network inspect talnet >/dev/null 2>&1; then
+    set -- --network talnet "$@"
+fi
+
+docker build -t simplemark:test "$workspace"
+docker run --rm --name simplemark-test -p 2222:8090 \
+    -v "$workspace/data:/data" \
+    -v /var/run/docker.sock:/var/run/docker.sock \
+    -v "/home/taylor/github/docker/stacks:/opt/stacks" \
+    -e "DOCKER_STACKS=/opt/stacks" -e HOST_URL=https://simplemark.taylorlee.pro "$@" simplemark:test

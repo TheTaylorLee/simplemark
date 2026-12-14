@@ -834,7 +834,7 @@ func TestWidgetConfigValidatesTypeSizeEndpointAndFieldLimit(t *testing.T) {
 		change func(*WidgetConfig)
 	}{
 		{"unknown type", func(widget *WidgetConfig) { widget.Type = "unknown" }},
-		{"invalid page", func(widget *WidgetConfig) { widget.Page = 5 }},
+		{"invalid page", func(widget *WidgetConfig) { widget.Page = dockerWidgetPage + 1 }},
 		{"invalid size", func(widget *WidgetConfig) { widget.Width = 5 }},
 		{"invalid height", func(widget *WidgetConfig) { widget.Height = 4 }},
 		{"invalid href", func(widget *WidgetConfig) { widget.Href = "javascript:alert(1)" }},

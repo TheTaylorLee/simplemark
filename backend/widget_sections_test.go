@@ -139,6 +139,44 @@ func TestHomeBottomWidgetPlacement(t *testing.T) {
 	}
 }
 
+func TestDockerWidgetsMoveBetweenColumns(t *testing.T) {
+	setupAuthTestStore(t)
+	initial := []WidgetConfig{
+		{ID: "section", Type: "section", Page: dockerWidgetPage, SortOrder: 0},
+		{ID: "child", Type: "shortcut", Page: dockerWidgetPage, SortOrder: 1, SectionID: "section"},
+		{ID: "right", Type: "shortcut", Page: dockerWidgetPage, Side: "right", SortOrder: 2},
+		{ID: "left", Type: "shortcut", Page: dockerWidgetPage, Side: "left", SortOrder: 3},
+	}
+	if err := appStore.Update(func(state *AppState) error { return saveWidgetConfigs(state, initial) }); err != nil {
+		t.Fatal(err)
+	}
+	move := func(id, side, section string, status int) {
+		t.Helper()
+		body := fmt.Sprintf(`{"id":%q,"page":%d,"side":%q,"sectionId":%q,"position":0}`, id, dockerWidgetPage, side, section)
+		response := httptest.NewRecorder()
+		widgetMoveHandler(response, httptest.NewRequest(http.MethodPost, "/api/widgets/move", strings.NewReader(body)))
+		if response.Code != status {
+			t.Fatalf("move %s: %d %s", id, response.Code, response.Body.String())
+		}
+	}
+	move("section", "right", "", http.StatusOK)
+	move("left", "right", "section", http.StatusOK)
+	move("right", "bottom", "", http.StatusBadRequest)
+	saved, err := widgetConfigs(appStore.Snapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := make(map[string]WidgetConfig)
+	for _, widget := range saved {
+		byID[widget.ID] = widget
+	}
+	if byID["section"].Side != "right" || byID["section"].SortOrder >= byID["right"].SortOrder ||
+		byID["child"].Side != "right" || byID["child"].SectionID != "section" ||
+		byID["left"].Side != "right" || byID["left"].SectionID != "section" {
+		t.Fatalf("sidebar order or section placement was lost: %#v", byID)
+	}
+}
+
 func TestWidgetSectionEditMovesContentsBetweenPages(t *testing.T) {
 	oldStore := appStore
 	store, err := openStore(t.TempDir())
@@ -192,9 +230,15 @@ func TestWidgetSectionEditMovesContentsBetweenPages(t *testing.T) {
 		saved["home"].Page != 0 || saved["destination"].Page != 2 {
 		t.Fatalf("section properties or unrelated items changed: %+v", saved)
 	}
-	saved = move(5, "", http.StatusBadRequest)
+	saved = move(dockerWidgetPage+1, "", http.StatusBadRequest)
 	if saved["section"].Page != 2 || saved["widget"].Page != 2 || saved["shortcut"].Page != 2 {
 		t.Fatalf("invalid edit partially moved the section: %+v", saved)
+	}
+	saved = move(dockerWidgetPage, "", http.StatusOK)
+	for _, id := range []string{"section", "widget", "shortcut"} {
+		if saved[id].Page != dockerWidgetPage {
+			t.Fatalf("%s did not move to Docker: %+v", id, saved[id])
+		}
 	}
 	saved = move(0, "left", http.StatusOK)
 	for _, id := range []string{"section", "widget", "shortcut"} {

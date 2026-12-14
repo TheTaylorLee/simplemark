@@ -685,6 +685,10 @@ func publicSettings(settings Settings) (Settings, error) {
 	delete(settings, widgetSettingsKey)
 	delete(settings, "home_url")
 	delete(settings, "show_home_button")
+	delete(settings, "docker_widgets_enabled")
+	delete(settings, "docker_disks_enabled")
+	delete(settings, "docker_disk_height")
+	delete(settings, "docker_disk_preferences")
 	passwordConfigured := settings["auth_password_hash"] != ""
 	delete(settings, "auth_password_hash")
 	delete(settings, "auth_crypto_salt")

@@ -6,4 +6,11 @@ services:
       - "8090:8090"
     volumes:
       - ./data:/data
+      # Docker management: uncomment the socket mount, then enable the Docker tab in Settings.
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Example read-only Compose source mount for redeploy.
+      - /home/taylor/github/docker/stacks:/opt/stacks
+    environment:
+      - HOST_URL=https://simplemark.taylorlee.pro
+      - DOCKER_STACKS=/opt/stacks
     restart: unless-stopped
