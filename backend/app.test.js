@@ -25,7 +25,7 @@ class Element {
 
 test("bookmark settings load, save, and apply appearance values", async () => {
   const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
-  const applyStart = source.indexOf("function applySettings()");
+  const applyStart = source.indexOf("const appearancePresets");
   const applyEnd = source.indexOf("\nfunction parseSearchSites(", applyStart);
   const openStart = source.indexOf("async function openSettings()");
   const openEnd = source.indexOf("\nfunction updateAuthenticationControls(", openStart);
@@ -34,7 +34,7 @@ test("bookmark settings load, save, and apply appearance values", async () => {
   const elements = new Map();
   const classes = new Set();
   let saved = {
-    auth_username: "admin", bookmark_spacing: "compact", bookmark_panel_height: "75", bookmark_position: "bottom",
+    auth_username: "admin", glass_enabled: "true", bookmark_spacing: "compact", bookmark_panel_height: "75", bookmark_position: "bottom",
     bookmark_text_color: "#123456", folder_text_color: "#abcdef",
   };
   const context = {
@@ -45,7 +45,7 @@ test("bookmark settings load, save, and apply appearance values", async () => {
     },
     document: {
       documentElement: new Element(),
-      body: {classList: {toggle: (name, enabled) => enabled ? classes.add(name) : classes.delete(name)}},
+      body: {dataset: {}, style: new Element().style, classList: {toggle: (name, enabled) => enabled ? classes.add(name) : classes.delete(name)}},
       querySelectorAll: () => [],
     },
     BUILTIN_ICON_URL: "/static/default-icon.svg",
@@ -60,9 +60,14 @@ test("bookmark settings load, save, and apply appearance values", async () => {
     alert: message => { throw new Error(message); },
   };
   vm.createContext(context);
-  vm.runInContext(source.slice(applyStart, applyEnd) + source.slice(openStart, openEnd) + source.slice(saveStart, saveEnd), context);
+  const themeStart = source.indexOf("function appearanceDraft()");
+  const themeEnd = source.indexOf('$("#theme-mode").addEventListener', themeStart);
+  vm.runInContext(source.slice(applyStart, applyEnd) + source.slice(openStart, openEnd) + source.slice(saveStart, saveEnd)
+    + source.slice(themeStart, themeEnd), context);
   await context.openSettings();
   assert.equal(context.$("#bookmark-spacing").value, "compact");
+  assert.equal(context.$("#theme-mode").value, "glass");
+  assert.equal(context.$("#appearance-customization").hidden, false);
   assert.equal(context.$("#bookmark-panel-height").value, "75");
   assert.equal(context.$("#bookmark-position").value, "bottom");
   assert.equal(context.$("#widget-refresh-interval").value, "10");
@@ -70,12 +75,32 @@ test("bookmark settings load, save, and apply appearance values", async () => {
   assert.equal(classes.has("compact-bookmarks"), true);
   assert.equal(context.document.documentElement.style.values["--secondary-text"], "#123456");
   assert.equal(context.document.documentElement.style.values["--primary-text"], "#abcdef");
+  context.$("#theme-mode").value = "material";
+  context.updateThemeSettings();
+  assert.equal(context.$("#appearance-customization").hidden, false);
+  assert.equal(context.$("#glass-blur").value, 16);
+  context.setAppearanceControls({glass_color: "#24283d", glass_opacity: 0, glass_blur: 0,
+    appearance_accent: "#c4b5fd", appearance_radius: 20, appearance_depth: 75});
+  context.updateThemeSettings();
+  const originalTint = context.$("#folder-monochrome-matrix").attributes.values;
+  context.$("#folder-monochrome-color").value = "#0088ff";
+  assert.equal(context.document.body.dataset.appearanceTheme, "glass");
   context.$("#bookmark-spacing").value = "normal";
   context.$("#bookmark-panel-height").value = "60";
   context.$("#bookmark-position").value = "top";
   context.$("#widget-refresh-interval").value = "20";
   await context.saveSettings(false);
   assert.equal(saved.bookmark_spacing, "normal");
+  assert.equal(saved.appearance_theme, "material");
+  assert.equal(saved.glass_opacity, "0");
+  assert.equal(saved.glass_blur, "0");
+  assert.equal(saved.folder_monochrome_color, "#0088ff");
+  assert.notEqual(context.$("#folder-monochrome-matrix").attributes.values, originalTint);
+  assert.equal(context.document.body.style.values["--glass-blur"], "0px");
+  assert.equal(saved.appearance_accent, "#c4b5fd");
+  assert.equal(saved.appearance_radius, "20");
+  assert.equal(saved.appearance_depth, "75");
+  assert.equal(context.document.body.dataset.appearanceTheme, "material");
   assert.equal(saved.bookmark_panel_height, "60");
   assert.equal(saved.bookmark_position, "top");
   assert.equal(saved.widget_refresh_interval, "20");
@@ -942,6 +967,40 @@ test("the optional Home toggle expands all bookmark folders while manual navigat
   assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Collapse all sections");
 });
 
+test("folder icon themes share choices and preserve the selected icon while browsing", () => {
+  const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const start = source.indexOf("const defaultFolderIcon");
+  const end = source.indexOf('$("#folder-icon-theme").addEventListener', start);
+  const elements = Object.fromEntries([
+    "#folder-icon-theme", "#folder-icon-options", "#node-icon",
+  ].map(selector => [selector, new Element()]));
+  const context = {
+    $: selector => elements[selector],
+    document: {createElement: () => new Element()},
+  };
+  vm.createContext(context);
+  vm.runInContext(source.slice(start, end), context);
+  elements["#node-icon"].value = "/static/icons/book.svg#material";
+  const render = theme => {
+    elements["#folder-icon-theme"].value = theme;
+    context.renderFolderIconChoices();
+    return elements["#folder-icon-options"].children;
+  };
+  const classic = render("classic").map(choice => choice.children[0].value);
+  assert.equal(classic.length, 21);
+  for (const theme of ["material", "monochrome"]) {
+    const choices = render(theme);
+    assert.deepEqual(choices.map(choice => choice.children[0].value), classic.map(url => `${url}#${theme}`));
+    const book = choices.find(choice => choice.children[0].value === `/static/icons/book.svg#${theme}`);
+    assert.equal(book.children[0].checked, theme === "material");
+    assert.equal(book.children[1].children[0].dataset.iconTheme, theme);
+  }
+  assert.equal(elements["#node-icon"].value, "/static/icons/book.svg#material");
+  assert.equal(context.folderIconGraphic("/icons/custom.svg").src, "/icons/custom.svg");
+  assert.equal(context.resolveFolderIcon("/static/icons/book.svg#neumorphism"), "/static/icons/book.svg");
+  assert.equal(context.folderIconGraphic("/static/icons/book.svg#neumorphism").dataset.iconTheme, undefined);
+});
+
 test("expanded bookmark siblings and their descendants are rendered together", () => {
   const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
   const start = source.indexOf("function renderNode(");
@@ -958,11 +1017,13 @@ test("expanded bookmark siblings and their descendants are rendered together", (
     settings: {}, BUILTIN_ICON_URL: "/static/default-icon.svg", expandedFolders: new Set([1, 2, 3, 4]),
     childrenOf: parent => nodes.filter(node => node.parentId === parent),
     nameOrDescendantMatches: () => true,
-    document: {createElement: () => new Element()},
+    document: {createElement: tag => Object.assign(new Element(), {tagName: tag.toUpperCase()})},
     openContext() {}, dragStart() {}, dragOver() {}, dropNode() {},
   };
   vm.createContext(context);
-  vm.runInContext(source.slice(start, end), context);
+  const iconStart = source.indexOf("const defaultFolderIcon");
+  const iconEnd = source.indexOf("function clearFolderIconUpload()", iconStart);
+  vm.runInContext(source.slice(iconStart, iconEnd) + source.slice(start, end), context);
   const root = context.renderNode(nodes[0], 0, "");
   const [first, second] = root.children[1].children;
   assert.equal(first.children[1].children[0].children[1].children.length, 1);

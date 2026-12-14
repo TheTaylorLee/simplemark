@@ -401,6 +401,7 @@ func main() {
 	mux.HandleFunc("/api/backgrounds", backgroundListHandler)
 	mux.HandleFunc("/api/backgrounds/", backgroundHandler)
 	mux.HandleFunc("/api/icons", iconUploadHandler)
+	mux.HandleFunc("/api/icons/folder", folderIconUploadHandler)
 	mux.HandleFunc("/api/import", importHandler)
 	mux.HandleFunc("/api/import/replace", importHandler)
 	mux.HandleFunc("/api/export", exportHandler)
@@ -1489,6 +1490,19 @@ func reorderHandler(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+func appearanceTheme(settings Settings) string {
+	switch settings["appearance_theme"] {
+	case "neumorphism":
+		return "material"
+	case "glass", "material", "minimal", "none":
+		return settings["appearance_theme"]
+	}
+	if settings["glass_enabled"] == "true" {
+		return "glass"
+	}
+	return "none"
+}
+
 func settingsHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
 		settings, err := publicSettings(appStore.Snapshot().Settings)
@@ -1588,7 +1602,37 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 		jsonOut(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
 	}
+	if theme, exists := input["appearance_theme"]; exists {
+		if theme == "neumorphism" {
+			theme = "material"
+			input["appearance_theme"] = theme
+		}
+		switch theme {
+		case "glass", "material", "minimal", "none":
+			input["glass_enabled"] = strconv.FormatBool(theme == "glass")
+		default:
+			jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Invalid appearance theme"})
+			return
+		}
+	}
+	for _, key := range []string{"appearance_accent", "folder_monochrome_color"} {
+		if color, exists := input[key]; exists && safeLoginColor(color, "") == "" {
+			jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Invalid appearance color"})
+			return
+		}
+	}
+	for key, max := range map[string]int{"appearance_radius": 28, "appearance_depth": 100} {
+		if value, exists := input[key]; exists {
+			number, err := strconv.Atoi(value)
+			if err != nil || number < 0 || number > max {
+				jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Invalid appearance control value"})
+				return
+			}
+			input[key] = strconv.Itoa(number)
+		}
+	}
 	allowed := map[string]bool{
+		"appearance_theme": true, "appearance_accent": true, "appearance_radius": true, "appearance_depth": true, "folder_monochrome_color": true,
 		"docker_enabled": true, "docker_log_lines": true,
 		"background": true, "background_mode": true, "background_color": true,
 		"background_opacity": true, "wallpaper_brightness": true, "glass_enabled": true, "glass_blur": true,
@@ -1816,6 +1860,53 @@ func backgroundHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jsonOut(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func folderIconUploadHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		jsonOut(w, http.StatusMethodNotAllowed, map[string]string{"error": "Method not allowed"})
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxWidgetCustomIconBytes+64*1024)
+	file, _, err := r.FormFile("file")
+	if r.MultipartForm != nil {
+		defer r.MultipartForm.RemoveAll()
+	}
+	if err != nil {
+		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Select an image no larger than 5 MB"})
+		return
+	}
+	defer file.Close()
+	body, err := io.ReadAll(io.LimitReader(file, maxWidgetCustomIconBytes+1))
+	if err != nil {
+		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Could not read icon"})
+		return
+	}
+	ext, _, err := validateWidgetCustomIcon(body)
+	if err != nil {
+		jsonOut(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	iconURL, err := storeFolderIcon(body, ext)
+	if err != nil {
+		log.Printf("store folder icon: %v", err)
+		jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Could not store folder icon"})
+		return
+	}
+	jsonOut(w, http.StatusOK, map[string]string{"url": iconURL})
+}
+
+func storeFolderIcon(body []byte, ext string) (string, error) {
+	file, err := os.CreateTemp(iconDir, "folder-*"+ext)
+	if err != nil {
+		return "", err
+	}
+	_, writeErr := file.Write(body)
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		_ = os.Remove(file.Name())
+		return "", err
+	}
+	return "/icons/" + filepath.Base(file.Name()), nil
 }
 
 func iconUploadHandler(w http.ResponseWriter, r *http.Request) {

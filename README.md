@@ -19,5 +19,6 @@ Simplemark organizes bookmarks and folders in a searchable tree served in a simp
 - Widget shortcuts (bookmarks) that can be added to widget areas for quick access to frequently used services.
 - Collapsible widget sections that can contain widgets and shortcuts.
 - Configurable, sortable search providers, backgrounds, colors, and icons.
+- Docker container and stack management features including start, stop, restart, redeploy, view logs, and terminal access.
 
 Many more features exist, check out the [Wiki](https://github.com/TheTaylorLee/simplemark/wiki) for install instructions.

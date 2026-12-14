@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.1.0
+- Kept login, context menus, settings, and editing on the original dark styling for readability.
+- Added customizable Glass, Material, and Minimal appearance presets with shared surface controls. Added Classic, Material, and Monochrome folder icons, with an adjustable monochrome color in Bookmarks settings and per-folder custom uploads.
+- Restored the shared search bar on the Docker page.
+- Fixed login with legacy Disk Space options and added recovery for unreadable widget records and credentials.
+- Added a Disk Space widget with themed drive icons, a usage bar, and sortable Used, Free, and Total fields for one mounted disk.
+- Clarified the Docker restart icon, applied appearance text colors to the Docker page, and softened glass borders.
+
 ## v2.0.0
 
 - Added an opt-in Docker dashboard for local containers, Compose redeploy, recent logs, and left and right widget areas. Compose stacks start collapsed and can be expanded together. Container logs open at the newest entry with configurable history. Compact action icons and drag-and-drop widget placement keep the Docker page easy to scan.
@@ -9,6 +17,7 @@
 - Added Start and Stop actions to Compose stack headers.
 
 ## v1.14.0
+
 - Added spacing around settings separators and background controls, and kept the action buttons clear of scrolling content.
 - Added an Open-Meteo weather widget with optional three-day and hourly forecasts and three icon themes.
 - Added shortcut alignment options. Auto centers icons and left-aligns shortcuts with text.

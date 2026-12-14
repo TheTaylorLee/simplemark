@@ -93,6 +93,9 @@ func syncWidgetIconsWithFallbackFrom(ctx context.Context, cacheDir, primaryTreeU
 func widgetIconDefinitions() []WidgetDefinition {
 	definitions := make([]WidgetDefinition, 0, len(widgetTypeNames))
 	for _, entry := range widgetTypeNames {
+		if entry.Type == "disk-space" {
+			continue
+		}
 		if definition, exists := widgetDefinitionByType[entry.Type]; exists {
 			definitions = append(definitions, definition)
 		}
@@ -330,6 +333,9 @@ func downloadWidgetIcon(ctx context.Context, cacheDir, rawBaseURL string, client
 }
 
 func readCachedWidgetIcon(widgetType, style string) ([]byte, bool, error) {
+	if widgetType == "disk-space" {
+		return diskSpaceWidgetIcon(style), false, nil
+	}
 	if style != "colored" && style != "light" && style != "dark" {
 		style = "colored"
 	}
@@ -353,6 +359,24 @@ func readCachedWidgetIcon(widgetType, style string) ([]byte, bool, error) {
 		}
 	}
 	return defaultWidgetIcon, true, nil
+}
+
+func diskSpaceWidgetIcon(style string) []byte {
+	outline, light := "#7dd3fc", "#86efac"
+	switch style {
+	case "light":
+		outline, light = "#fff", "#fff"
+	case "dark":
+		outline, light = "#111827", "#111827"
+	}
+	return []byte(fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+		<g fill="none" stroke="%s" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+			<path d="m3 13 3.4-7.1A2 2 0 0 1 8.2 4.8h7.6a2 2 0 0 1 1.8 1.1L21 13"/>
+			<rect x="3" y="12" width="18" height="7.2" rx="2"/>
+			<path d="M8 15.6h3"/>
+		</g>
+		<circle cx="17" cy="15.6" r="1.2" fill="%s"/>
+	</svg>`, outline, light))
 }
 
 func validWidgetCustomIconName(filename string) bool {

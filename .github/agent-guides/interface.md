@@ -8,6 +8,11 @@
   height reveals a distinct middle widget placement. The Bookmarks settings
   choose whether bookmarks are above or below this area; preserve the existing
   left/right Home placements and numbered-page layouts.
+- Appearance offers editable Glass, Material, and Minimal presets plus No theme.
+  Styled presets share surface controls. Legacy
+  Glass settings still apply, and saved Neumorphism appearance maps to Material.
+  Keep login, context menus, settings, and edit dialogs on the fixed dark
+  interface styles.
 - Appearance contains primary/secondary text colors. Primary text color applies
   to folders, buttons, widget names, and widget section headers; secondary
   applies to bookmarks, shortcuts, search text, and widget field names and

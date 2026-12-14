@@ -5,9 +5,16 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Simplemark</title>
   <link id="page-icon" rel="icon" href="/static/default-icon.svg?v=2">
-  <link rel="stylesheet" href="/static/app.css?v=57">
+  <link rel="stylesheet" href="/static/app.css?v=64">
 </head>
 <body>
+  <svg class="folder-icon-filters" width="0" height="0" aria-hidden="true" focusable="false">
+    <defs>
+      <filter id="folder-monochrome-filter" color-interpolation-filters="sRGB">
+        <feColorMatrix id="folder-monochrome-matrix" type="matrix"/>
+      </filter>
+    </defs>
+  </svg>
   <header class="topbar">
     <a id="docker-button" class="docker-button home-button" aria-label="Docker" title="Docker" href="#docker" hidden>
       <svg class="home-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -218,8 +225,18 @@
         <input type="hidden" id="node-icon">
         <details id="folder-icon-picker">
           <summary><span id="folder-icon-preview" aria-hidden="true"></span><span id="folder-icon-name"></span></summary>
+          <label>Icon theme
+            <select id="folder-icon-theme">
+              <option value="classic">Classic</option>
+              <option value="material">Material</option>
+              <option value="monochrome">Monochrome</option>
+            </select>
+          </label>
           <div id="folder-icon-options" class="folder-icon-grid"></div>
         </details>
+        <label>Upload custom icon
+          <input type="file" id="folder-icon-upload" accept=".svg,.png,.jpg,.jpeg,.gif">
+        </label>
       </fieldset>
       <div class="dialog-actions"><button type="button" data-close>Cancel</button><button type="submit">Save</button></div>
     </form>
@@ -297,16 +314,23 @@
           </div>
         </section>
         <section>
-          <h3>Theme</h3>
+          <h3>Appearance preset</h3>
           <label>Style
             <select id="theme-mode">
-              <option value="true">Glass theme</option>
-              <option value="false">No theme</option>
+              <option value="glass">Glass theme</option>
+              <option value="material">Material</option>
+              <option value="minimal">Minimal</option>
+              <option value="none">No theme</option>
             </select>
           </label>
-          <label>Blur amount <span id="glass-blur-value"></span><input type="range" min="0" max="40" id="glass-blur"></label>
-          <label>Glass color<input type="color" id="glass-color"></label>
-          <label>Glass opacity <span id="glass-opacity-value"></span><input type="range" min="0" max="100" id="glass-opacity"></label>
+          <div id="appearance-customization">
+            <label>Surface color<input type="color" id="glass-color"></label>
+            <label>Surface opacity <span id="glass-opacity-value"></span><input type="range" min="0" max="100" id="glass-opacity"></label>
+            <label>Backdrop blur <span id="glass-blur-value"></span><input type="range" min="0" max="40" id="glass-blur"></label>
+            <label>Accent color<input type="color" id="appearance-accent"></label>
+            <label>Corner radius <span id="appearance-radius-value"></span><input type="range" min="0" max="28" id="appearance-radius"></label>
+            <label>Surface depth <span id="appearance-depth-value"></span><input type="range" min="0" max="100" id="appearance-depth"></label>
+          </div>
         </section>
         <section>
           <h3>Text</h3>
@@ -341,6 +365,10 @@
             </select>
           </label>
           <label class="settings-checkbox"><input id="toggle-bookmark-folders" type="checkbox"> Include bookmark folders in the expand/collapse all button</label>
+        </section>
+        <section>
+          <h3>Folder icons</h3>
+          <label>Monochrome folder icon color<input type="color" id="folder-monochrome-color" value="#ffffff"></label>
         </section>
         <section>
           <h3>Bookmark actions</h3>
@@ -423,7 +451,7 @@
     </svg>
   </button>
   <script src="/static/password-peek.js?v=1"></script>
-  <script src="/static/app.js?v=50"></script>
-  <script src="/static/docker.js?v=11"></script>
+  <script src="/static/app.js?v=54"></script>
+  <script src="/static/docker.js?v=12"></script>
 </body>
 </html>
