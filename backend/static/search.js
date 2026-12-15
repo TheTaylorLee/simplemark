@@ -61,7 +61,6 @@ function searchBookmark({item, path}) {
   }
   link.addEventListener("click", () => {
     api("/api/nodes/" + item.id + "/favicon", {method: "POST"}).catch(console.error);
-    clearSearch();
   });
   return link;
 }
@@ -116,6 +115,10 @@ function appendBookmarks(list, results, start = 0) {
   list.append(more);
   moreBookmarks.observe(more);
 }
+
+searchPanel.addEventListener("click", event => {
+  if (!event.ctrlKey && !event.defaultPrevented && event.target.closest("a[href]")) clearSearch();
+});
 
 function clearSearch() {
   $("#search").value = "";
@@ -195,13 +198,47 @@ function searchTargets() {
 function firstSearchResult() {
   return searchTargets()[0];
 }
-searchPanel.addEventListener("keydown", event => {
-  if (!["ArrowUp", "ArrowDown"].includes(event.key) || event.defaultPrevented) return;
-  const items = searchTargets();
-  const index = items.indexOf(event.target);
+
+function searchRows(elements) {
+  const items = elements.map(element => {
+    const {left, top, width, height} = element.getBoundingClientRect();
+    return {element, top, x: left + width / 2, y: top + height / 2};
+  }).sort((a, b) => a.top - b.top);
+  const rows = [];
+  for (const item of items) {
+    const first = rows.at(-1)?.[0];
+    // Controls can be aligned by their top edge or centered within a row.
+    if (!first || (item.top - first.top > 4 && Math.abs(item.y - first.y) > 4)) rows.push([]);
+    rows.at(-1).push(item);
+  }
+  return rows.map(row => row.sort((a, b) => a.x - b.x));
+}
+
+function navigateSearch(event) {
+  if (event.defaultPrevented || !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(event.key)) return;
+  // The results scroll independently, so keep them below the site buttons.
+  const sites = [...$("#search-site-row").querySelectorAll(".search-site-button")];
+  const rows = [...searchRows(sites), ...searchRows(searchTargets())];
+  const index = rows.findIndex(row => row.some(item => item.element === event.target));
   if (index < 0) return;
   event.preventDefault();
-  if (event.key === "ArrowUp" && !index) {
-    ($("#search-site-row .search-site-button") || $("#search")).focus();
-  } else items[index + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
-});
+  const row = rows[index];
+  const column = row.findIndex(item => item.element === event.target);
+  if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+    const step = event.key === "ArrowRight" ? 1 : -1;
+    row[column + step]?.element.focus();
+    return;
+  }
+  if (event.key === "ArrowUp" && index === 0) {
+    $("#search").focus();
+    return;
+  }
+  const next = rows[index + (event.key === "ArrowDown" ? 1 : -1)];
+  if (!next) return;
+  const x = row[column].x;
+  const closest = next.reduce((best, item) => Math.abs(item.x - x) < Math.abs(best.x - x) ? item : best);
+  closest.element.focus();
+}
+
+$("#search-site-row").addEventListener("keydown", navigateSearch);
+searchPanel.addEventListener("keydown", navigateSearch);

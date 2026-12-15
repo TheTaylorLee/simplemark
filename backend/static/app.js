@@ -612,6 +612,7 @@ function renderWidget(widget, searchResult = false) {
   card.addEventListener("click", event => {
     if (!serviceURL || event.target.closest("button,a,iframe")) return;
     window.open(serviceURL, "_blank", "noopener,noreferrer");
+    if (searchResult && !event.ctrlKey) clearSearch();
   });
   if (!searchResult) enableWidgetEditing(card, widget, shortcut);
 
@@ -1598,27 +1599,10 @@ function renderSearchSiteLinks() {
     button.className = "search-site-button";
     button.title = site.url;
     button.setAttribute("aria-label", `Search ${origin}`);
-    button.onclick = () => {
+    button.onclick = event => {
       window.open(site.url.replaceAll("%s", encodeURIComponent(query)), "_blank", "noopener,noreferrer");
+      if (!event.ctrlKey) clearSearch();
     };
-    button.addEventListener("keydown", event => {
-      const buttons = [...row.querySelectorAll(".search-site-button")];
-      const index = buttons.indexOf(button);
-      if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-        event.preventDefault();
-        const direction = event.key === "ArrowRight" ? 1 : -1;
-        buttons[(index + direction + buttons.length) % buttons.length]?.focus();
-      } else if (event.key === "ArrowDown") {
-        const firstResult = firstSearchResult();
-        if (firstResult) {
-          event.preventDefault();
-          firstResult.focus();
-        }
-      } else if (event.key === "ArrowUp") {
-        event.preventDefault();
-        $("#search").focus();
-      }
-    });
     const icon = document.createElement("img");
     icon.alt = "";
     const candidates = [
@@ -1781,7 +1765,7 @@ document.addEventListener("click", event => {
   $("#widget-context-menu").hidden = true;
   // Action handlers can replace a Docker row before the click reaches document.
   const path = event.composedPath?.() || [event.target];
-  if (path.some(item => item instanceof Element && item.closest("#search, #clear-search, #search-results, #docker-shell-picker, dialog"))) return;
+  if (path.some(item => item instanceof Element && item.closest("#search, #clear-search, #search-site-row, #search-results, #docker-shell-picker, dialog"))) return;
   const search = $("#search");
   if (!search.value) return;
   search.value = "";

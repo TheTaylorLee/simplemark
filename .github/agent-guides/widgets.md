@@ -64,6 +64,7 @@
   every deployed service and replica against the same Compose source, prepare
   all images, and recheck mounts before recreating containers. Preserve replica
   counts and leave one-off containers out of stack redeploys.
+- The logs dialog shares its recent line count with Docker settings. Apply saves and reloads logs. Line numbers are optional for the current page session.
 - Container shells use Docker exec through a same-origin WebSocket protected by
   the app session and Docker opt-in. The shell picker accepts an executable
   name or path and offers a line-oriented terminal for running containers.

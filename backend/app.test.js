@@ -1594,7 +1594,7 @@ function searchContext() {
   }
   class Observer { observe() {} unobserve() {} disconnect() {} }
   const context = {
-    Element: SearchElement, ResizeObserver: Observer, IntersectionObserver: Observer, setInterval() {},
+    URL, Element: SearchElement, ResizeObserver: Observer, IntersectionObserver: Observer, setInterval() {},
     window: {matchMedia: () => new SearchElement(), addEventListener() {}, setTimeout() {}},
     document: Object.assign(new SearchElement(), {
       createDocumentFragment: () => new SearchElement(),
@@ -1613,6 +1613,67 @@ function searchContext() {
   const type = value => { input.value = value; input.oninput(); };
   return {run, select, input, panel, type};
 }
+
+test("search arrows follow visual rows, including wrapped sites and incomplete results", () => {
+  const {panel, select, input} = searchContext();
+  const sites = select("#search-site-row");
+  let focused;
+  function target(left, top) {
+    return {
+      getClientRects: () => [1],
+      getBoundingClientRect: () => ({left, top, width:30, height:30}),
+      focus() { focused = this; },
+    };
+  }
+  const a = target(0, 0), b = target(50, 0), c = target(0, 40);
+  const d = target(0, 10), e = target(50, 10), f = target(0, 60), g = target(50, 60);
+  const last = target(0, 110);
+  sites.querySelectorAll = () => [a, b, c];
+  panel.querySelectorAll = () => [d, e, f, g, last];
+  function move(target, key, expected) {
+    focused = target;
+    panel.onkeydown({target, key, preventDefault() {}});
+    assert.equal(focused, expected);
+  }
+  move(b, "ArrowRight", b);
+  move(b, "ArrowDown", c);
+  move(c, "ArrowDown", d);
+  move(d, "ArrowRight", e);
+  move(e, "ArrowDown", g);
+  move(g, "ArrowDown", last);
+  move(last, "ArrowDown", last);
+  move(g, "ArrowLeft", f);
+  move(f, "ArrowUp", d);
+  move(d, "ArrowUp", c);
+  sites.onkeydown({target:a, key:"ArrowUp", preventDefault() {}});
+  assert.equal(input.focused, true);
+});
+
+test("search links clear results unless Ctrl is held or navigation was canceled", () => {
+  const {run, type, input, panel, select} = searchContext();
+  run(`
+    window.open = () => {};
+    searchSites = [{enabled:true, url:"https://example.test/?q=%s"}];
+    nodes = [{kind:"bookmark", id:1, parentId:null, name:"Page", url:"https://example.test"}];
+    rebuildSearchIndex();
+  `);
+  type("page");
+  const target = {closest: selector => selector === "a[href]" && panel.children[2].children[0]};
+  panel.onclick({target, ctrlKey:true});
+  panel.onclick({target, defaultPrevented:true});
+  assert.equal(input.value, "page");
+  panel.onclick({target});
+  assert.equal(input.value, "");
+  assert.equal(panel.hidden, true);
+
+  type("page");
+  const site = select("#search-site-row").children[0];
+  site.onclick({ctrlKey:true});
+  assert.equal(input.value, "page");
+  site.onclick({});
+  assert.equal(input.value, "");
+  assert.equal(panel.hidden, true);
+});
 
 test("global results preserve the tree, show paths and include enabled pages and collapsed sections", () => {
   const {run, select, panel, type, input} = searchContext();
@@ -1722,4 +1783,30 @@ test("Docker errors leave matching bookmarks accessible", async () => {
   await new Promise(setImmediate);
   assert.equal(panel.children[1].textContent, "Bookmarks (1)");
   assert.equal(select(".search-docker").children[0].textContent, "Docker unavailable");
+});
+
+test("Docker logs use the saved count and Apply updates only that setting before reloading", async () => {
+  const {run, select} = searchContext();
+  const dialog = select("#docker-log-dialog");
+  dialog.showModal = () => { dialog.open = true; };
+  const count = select("#docker-log-count");
+  const content = select("#docker-log-content");
+  await run(`
+    settings = {docker_log_lines: "50"};
+    const logCalls = [];
+    api = async (url, options) => {
+      logCalls.push(url);
+      if (options) return JSON.parse(options.body);
+      return {logs: "<tag>\\r\\n\\r\\nlast\\n"};
+    };
+    showDockerLogs({id:"abc", name:"Example"});
+  `);
+  assert.equal(count.value, "50");
+  assert.deepEqual(content.children.map(row => row.textContent), ["<tag>", "", "last"]);
+  count.valueAsNumber = 250;
+  await select("#docker-log-form").onsubmit({preventDefault() {}});
+  assert.equal(select("#docker-log-lines").value, "250");
+  assert.equal(run("dockerSettingsPayload().docker_log_lines"), "250");
+  assert.equal(run("settings.docker_log_lines"), "250");
+  assert.deepEqual([...run("logCalls")], ["/api/docker/containers/abc/logs", "/api/settings", "/api/docker/containers/abc/logs"]);
 });
