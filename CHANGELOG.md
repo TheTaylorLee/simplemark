@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.3.0
+- Show scrollbars in Docker logs and allow turning line wrapping off.
+- Toggle line numbers and update the shared recent log count directly in the Docker logs dialog.
+- Navigate search sites and results by row with Up/Down and by column with Left/Right.
+- Clear and close search when opening a result or search site, except on Ctrl+click.
+
 ## v2.2.0
 - Show the contents of matching widget sections, bookmark folders, and Docker stacks directly in search results.
 - Preloaded stacks and standalone containers before opening the Docker page.

@@ -23,6 +23,8 @@
   Show Bookmarks after all other matching sections, including Docker results.
   Search bookmark and ancestor folder names locally, preserving the original tree and displaying
   folder paths inline. Keep typing and dismissal independent of dashboard rendering.
+- Search Up/Down moves between visual rows to the nearest column. Left/Right stays within the current row.
+- Clicking a result link or search site clears and closes search. Ctrl+click keeps the query and results open.
 - Search-site favicon requests are limited to configured enabled sites and
   cached in `/data/search-icons`.
 - Drag-and-drop supports ordering and moving nodes. Show users whether a drop

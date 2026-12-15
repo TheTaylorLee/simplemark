@@ -400,24 +400,65 @@ dockerTerminalDialog.addEventListener("close", () => {
   }
 });
 
+const logDialog = $("#docker-log-dialog");
+const logCount = $("#docker-log-count");
+const logApply = $("#docker-log-apply");
+
+$("#docker-log-close").onclick = () => logDialog.close();
+
 async function showDockerLogs(container) {
-  const dialog = $("#docker-log-dialog");
-  const content = $("#docker-log-content");
+  logDialog.container = container;
   $("#docker-log-title").textContent = container.name + " logs";
+  logCount.value = settings.docker_log_lines || "1000";
+  logDialog.showModal();
+  await refreshDockerLogs();
+}
+
+async function refreshDockerLogs() {
+  const content = $("#docker-log-content");
   content.textContent = "Loading logs…";
   const request = Symbol();
-  dialog.logRequest = request;
-  dialog.showModal();
+  logDialog.logRequest = request;
   try {
-    const response = await api("/api/docker/containers/" + container.id + "/logs");
-    if (dialog.open && dialog.logRequest === request) {
-      content.textContent = response.logs || "No recent log entries.";
-      content.scrollTop = content.scrollHeight;
+    const response = await api("/api/docker/containers/" + logDialog.container.id + "/logs");
+    if (!logDialog.open || logDialog.logRequest !== request) return;
+    if (!response.logs) {
+      content.textContent = "No recent log entries.";
+      return;
     }
+    const fragment = document.createDocumentFragment();
+    for (const line of response.logs.replace(/\r?\n$/, "").split(/\r?\n/)) {
+      const row = document.createElement("span");
+      row.textContent = line;
+      fragment.append(row);
+    }
+    content.replaceChildren(fragment);
+    content.scrollTop = content.scrollHeight;
   } catch (error) {
-    if (dialog.logRequest === request) content.textContent = error.message.trim();
+    if (logDialog.logRequest === request) content.textContent = error.message.trim();
   }
 }
+
+$("#docker-log-form").onsubmit = async event => {
+  event.preventDefault();
+  if (logApply.disabled) return;
+  logApply.disabled = logCount.disabled = true;
+  try {
+    const saved = await api("/api/settings", {
+      method: "PUT",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({docker_log_lines: String(logCount.valueAsNumber)}),
+    });
+    settings.docker_log_lines = saved.docker_log_lines;
+    $("#docker-log-lines").value = logCount.value = saved.docker_log_lines;
+    if (logDialog.open) await refreshDockerLogs();
+  } catch (error) {
+    logCount.value = settings.docker_log_lines || "1000";
+    alert(error.message);
+  } finally {
+    logApply.disabled = logCount.disabled = false;
+  }
+};
 
 async function loadDockerSettings() {
   const request = ++dockerSettingsRequest;

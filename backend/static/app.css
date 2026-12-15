@@ -1208,6 +1208,34 @@ body.widget-dragging .widget-area:not([hidden]) > div > .widget-column:empty {
   height: 100%;
   min-height: 0;
 }
+#docker-log-dialog form { grid-template-rows: auto auto minmax(0, 1fr); }
+.docker-log-controls, .docker-log-controls label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+#docker-log-count { width: 7em; }
+#docker-log-content > span { display: block; min-height: 1lh; }
+#docker-log-form:has(#docker-log-numbers:checked) #docker-log-content > span {
+  display: grid;
+  grid-template-columns: 6ch minmax(0, 1fr);
+  counter-increment: log-line;
+}
+#docker-log-content {
+  counter-reset: log-line;
+  scrollbar-width: auto;
+  scrollbar-color: #94a3b8 rgba(255,255,255,.08);
+  scrollbar-gutter: stable;
+}
+#docker-log-content::-webkit-scrollbar { display: block; width: 12px; height: 12px; }
+#docker-log-content::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 6px; }
+#docker-log-form:has(#docker-log-wrap:not(:checked)) #docker-log-content {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+#docker-log-form:has(#docker-log-numbers:checked) #docker-log-content > span::before {
+  content: counter(log-line);
+  text-align: right;
+  padding-right: 1ch;
+  opacity: .65;
+  user-select: none;
+}
 .docker-log-heading { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
 .docker-log-heading h2 { min-width: 0; overflow-wrap: anywhere; }
 .docker-log-heading button { flex: none; }

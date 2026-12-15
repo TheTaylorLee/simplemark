@@ -72,10 +72,16 @@
     </aside>
   </main>
   <dialog id="docker-log-dialog" aria-labelledby="docker-log-title">
-    <form method="dialog">
+    <form id="docker-log-form" method="dialog">
       <div class="docker-log-heading">
         <h2 id="docker-log-title">Container logs</h2>
-        <button autofocus>Close</button>
+        <button id="docker-log-close" type="button" autofocus>Close</button>
+      </div>
+      <div class="docker-log-controls">
+        <label>Recent log lines <input id="docker-log-count" type="number" min="1" max="10000" step="1" required></label>
+        <button id="docker-log-apply" type="submit">Apply</button>
+        <label class="settings-checkbox"><input id="docker-log-numbers" type="checkbox">Line numbers</label>
+        <label class="settings-checkbox"><input id="docker-log-wrap" type="checkbox" checked>Wrap lines</label>
       </div>
       <pre id="docker-log-content" tabindex="0" aria-label="Container log entries"></pre>
     </form>
