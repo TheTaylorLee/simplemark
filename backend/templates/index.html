@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Simplemark</title>
   <link id="page-icon" rel="icon" href="/static/default-icon.svg?v=2">
-  <link rel="stylesheet" href="/static/app.css?v=64">
+  <link rel="stylesheet" href="/static/app.css?v=66">
 </head>
 <body>
   <svg class="folder-icon-filters" width="0" height="0" aria-hidden="true" focusable="false">
@@ -28,7 +28,7 @@
     </a>
     <nav id="widget-page-nav" class="widget-page-nav" aria-label="Widget pages" hidden></nav>
     <div class="search-wrap">
-      <input id="search" type="search" placeholder="Search..." autocomplete="off">
+      <input id="search" aria-label="Search" aria-controls="search-results" type="search" placeholder="Search..." autocomplete="off">
       <button id="clear-search" aria-label="Clear search" title="Clear search" hidden>&times;</button>
       <div id="search-site-row" class="search-site-row" aria-label="Search other sites" hidden></div>
     </div>
@@ -57,6 +57,7 @@
       </div>
     </div>
   </header>
+  <section id="search-results" aria-label="Search results" hidden></section>
   <main id="docker-page" hidden>
     <aside id="docker-left-widget-panel" class="widget-area" aria-label="Left Docker widgets">
       <div id="docker-left-widget-list"></div>
@@ -451,7 +452,8 @@
     </svg>
   </button>
   <script src="/static/password-peek.js?v=1"></script>
-  <script src="/static/app.js?v=54"></script>
-  <script src="/static/docker.js?v=12"></script>
+  <script src="/static/app.js?v=55"></script>
+  <script src="/static/search.js?v=1"></script>
+  <script src="/static/docker.js?v=13"></script>
 </body>
 </html>
