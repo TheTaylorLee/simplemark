@@ -587,6 +587,33 @@ func TestReplaceImportKeepsDuplicateBookmarksInOrder(t *testing.T) {
 	}
 }
 
+func TestImportUnnamedBookmarks(t *testing.T) {
+	const source = `<DL>
+	<DT><A HREF="https://docs.example.co.uk:8443/a"></A>
+	<DT><A HREF="https://www.example.co.uk/b">  </A>
+	<DT><A HREF="http://192.168.1.2:8080/"> </A>
+	<DT><A HREF="http://localhost:8090"></A>
+	<DT><A HREF="https://example.org">Custom</A></DL>`
+	document, err := nethtml.Parse(strings.NewReader(source))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"example.co.uk", "example.co.uk", "192.168.1.2", "localhost", "Custom"}
+	for _, replace := range []bool{false, true} {
+		state := defaultState()
+		_, skipped, _, _, err := importBookmarkTreeMode(&state, findTag(document, "dl"), replace)
+		nodes := sortedNodes(state)
+		if err != nil || skipped != 0 || len(nodes) != len(want) {
+			t.Fatalf("replace=%t: nodes=%v skipped=%d err=%v", replace, nodes, skipped, err)
+		}
+		for i, name := range want {
+			if nodes[i].Name != name {
+				t.Fatalf("replace=%t: got %q, want %q", replace, nodes[i].Name, name)
+			}
+		}
+	}
+}
+
 func TestImportModesCountUnsupportedBookmarks(t *testing.T) {
 	const source = `<DL><DT><H3>Favorites Bar</H3><DL><DT><A HREF="https://example.com/first">First</A><DT><A HREF="javascript:alert(1)">Bookmarklet</A><DT><A HREF="JaVaScRiPt:123">Short bookmarklet</A><DT><H3>Nested</H3><DL><DT><A HREF="file:///example">File</A></DL><DT><A HREF="https://example.com/second">Second</A></DL></DL>`
 	for _, replace := range []bool{false, true} {

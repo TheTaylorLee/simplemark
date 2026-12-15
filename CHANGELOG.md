@@ -1,5 +1,8 @@
 # Changelog
 
+## v2.5.0
+- Name untitled bookmarks after their primary domain during Settings imports and browser extension sync.
+
 ## v2.4.0
 - Show allocated and apparent database sizes, reduce new value log sizes and reclaim eligible closed logs at startup and every 15 minutes.
 

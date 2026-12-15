@@ -215,7 +215,7 @@ function appendNetscapeNodes(lines, nodes, depth) {
   const indent = "    ".repeat(depth);
   for (const node of nodes) {
     if (node.url) {
-      lines.push(`${indent}<DT><A HREF="${escapeHTML(node.url)}">${escapeHTML(node.title || node.url)}</A>`);
+      lines.push(`${indent}<DT><A HREF="${escapeHTML(node.url)}">${escapeHTML(node.title || "")}</A>`);
     } else {
       lines.push(`${indent}<DT><H3>${escapeHTML(node.title || "Untitled folder")}</H3>`, `${indent}<DL><p>`);
       appendNetscapeNodes(lines, node.children || [], depth + 1);

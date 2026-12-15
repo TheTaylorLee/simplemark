@@ -32,7 +32,7 @@ function popup(status = 200, body = '{"count":2,"skipped":2}', settings = {}) {
     chrome: {
       storage: { local: { get: async () => ({ simplemarkOrigin: "" }), set: async () => {} } },
       permissions: { request: async value => { permissions.push(value); return true; } },
-      bookmarks: { getTree: async () => [{ children: [{ id: "1", title: "Bar", children: [] }] }] },
+      bookmarks: { getTree: async () => [{ children: [{ id: "1", title: "Bar", children: settings.bookmarks || [] }] }] },
       tabs: {
         create: async ({ url }) => { tabURL = url; return { id: 1 }; },
         get: async () => ({ status: "complete", url: settings.tabURL || tabURL }),
@@ -52,6 +52,13 @@ function popup(status = 200, body = '{"count":2,"skipped":2}', settings = {}) {
   elements.get("#instance-url").value = "https://simplemark.example";
   return { elements, requests, permissions, executions, updates, callSimplemark: vm.runInContext("callSimplemark", context) };
 }
+
+test("sync leaves missing titles blank for server domain naming", async () => {
+  const { elements, requests } = popup(200, "{}", { bookmarks: [{ url: "https://sub.example.org/path" }] });
+  await elements.get("#sync-import").listener();
+  const html = await requests[0].options.body.get("file").text();
+  assert.ok(html.includes('<A HREF="https://sub.example.org/path"></A>'));
+});
 
 test("sync defaults to merge and replacement uses a distinct endpoint", async () => {
   const { elements, requests } = popup();

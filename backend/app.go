@@ -13,6 +13,7 @@ import (
 	"log"
 	"math"
 	"mime"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -29,6 +30,7 @@ import (
 
 	"github.com/dgraph-io/badger/v4"
 	nethtml "golang.org/x/net/html"
+	"golang.org/x/net/publicsuffix"
 )
 
 const nodeKeyPrefix = "node:"
@@ -2256,14 +2258,38 @@ func reorderImportedNodes(state *AppState, parentID *int64, importedIDs []int64)
 	}
 }
 
+func importedBookmarkName(rawURL string) string {
+	parsed, err := url.ParseRequestURI(rawURL)
+	if err != nil {
+		return ""
+	}
+	host := strings.ToLower(strings.TrimSuffix(parsed.Hostname(), "."))
+	if net.ParseIP(host) != nil {
+		return host
+	}
+	domain, err := publicsuffix.EffectiveTLDPlusOne(host)
+	if err != nil {
+		return host
+	}
+	return domain
+}
+
 func upsertImportedNode(state *AppState, parentID *int64, kind, name, rawURL string, removed *[]Node, createOnly bool) (Node, error) {
 	name = strings.TrimSpace(name)
+	generated := kind == "bookmark" && name == ""
+	if generated {
+		name = importedBookmarkName(rawURL)
+	}
 	if name == "" {
 		return Node{}, errors.New("bookmark item has an empty name")
 	}
 	if !createOnly {
 		for id, existing := range state.Nodes {
 			if existing.Name != name || !sameParent(existing.ParentID, parentID) {
+				continue
+			}
+			// A generated domain can be shared by unrelated links and folders.
+			if generated && (existing.Kind != kind || existing.URL != rawURL) {
 				continue
 			}
 			if existing.Kind != kind {

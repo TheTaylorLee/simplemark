@@ -33,6 +33,7 @@
   Firefox. Flatten a top-level Favorites Bar case-insensitively on import and
   recreate it on export; keep Other Favorites separate and preserve nested
   folder hierarchy.
+- Settings imports and extension sync use the registrable domain for blank bookmark titles, falling back to the hostname or IP address.
 - Browser extension sync supports merging or replacement. Replacement
   atomically replaces bookmark records, preserves order and duplicate names,
   retains icons for matching folder paths (matching duplicate siblings in
