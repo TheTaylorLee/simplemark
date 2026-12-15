@@ -21,7 +21,7 @@
   initial default.
 - Keep global search results below the search sites on every dashboard page.
   Show Bookmarks after all other matching sections, including Docker results.
-  Search bookmark names locally, preserving the original tree and displaying
+  Search bookmark and ancestor folder names locally, preserving the original tree and displaying
   folder paths inline. Keep typing and dismissal independent of dashboard rendering.
 - Search-site favicon requests are limited to configured enabled sites and
   cached in `/data/search-icons`.

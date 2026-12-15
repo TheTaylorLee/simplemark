@@ -14,7 +14,7 @@ Simplemark organizes bookmarks and folders in a searchable tree served in a simp
 
 - Bookmark folders, custom icons, favicons, and HTML import and export.
 - Search from Home, numbered pages, or Docker. Type a bookmark, shortcut, widget, container, or stack name, or a widget type. Matching bookmarks show their folder paths. Use the arrow keys to reach results, Enter in the search box to search the default site, and Escape to dismiss results.
-- With Docker enabled, Simplemark loads container inventory in the background and shares it between search and the Docker page. Expand matching stacks to see their containers. Search uses the same action controls as the Docker page.
+- With Docker enabled, Simplemark loads container inventory in the background and shares it between search and the Docker page. Matching widget sections, bookmark folders, and Docker stacks show their contents directly, including bookmarks in nested folders. Search uses the same action controls as the Docker page.
 - A vertically adjustable Home bookmarks panel, positionable above or below the middle widget area.
 - A browser extension for merging or replacing bookmarks.
 - Customizable service widgets with drag-and-drop layouts, resizable cards, themed styling, and multiple dashboard pages.

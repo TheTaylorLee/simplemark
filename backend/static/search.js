@@ -1,6 +1,5 @@
 const searchPanel = $("#search-results");
 const searchIndex = new Map();
-const searchProjects = new Set();
 
 function rebuildSearchIndex() {
   const children = new Map();
@@ -14,13 +13,14 @@ function rebuildSearchIndex() {
     items.sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
     for (const item of items) {
       if (item.kind === "folder") visit(item.id, [...path, item.name]);
-      else bookmarks.push({item, key: item.name.toLowerCase(), path: path.join(" / ")});
+      else bookmarks.push({item, keys: [item.name, ...path].map(name => name.toLowerCase()), path: path.join(" / ")});
     }
   }
   visit(null, []);
   searchIndex.set("Bookmarks", bookmarks);
   searchIndex.set("Shortcuts", []);
   searchIndex.set("Widgets", []);
+  const sections = new Map(widgets.filter(item => item.type === "section").map(item => [item.id, item.name]));
   const types = new Map(widgetCatalog.map(type => [type.type, type.name]));
   for (const item of widgets) {
     if (item.type === "section") continue;
@@ -28,7 +28,10 @@ function rebuildSearchIndex() {
         item.page > Number(settings.widget_pages || 0)) continue;
     const shortcut = item.type === "shortcut";
     const type = shortcut ? "" : " " + item.type + " " + (types.get(item.type) || "");
-    searchIndex.get(shortcut ? "Shortcuts" : "Widgets").push({item, key: (item.name + type).toLowerCase()});
+    const keys = [(item.name + type).toLowerCase()];
+    const section = sections.get(item.sectionId);
+    if (section) keys.push(section.toLowerCase());
+    searchIndex.get(shortcut ? "Shortcuts" : "Widgets").push({item, keys});
   }
 }
 
@@ -142,14 +145,11 @@ function renderSearch() {
     }
   }
   searchPanel.hidden = !query;
-  if (!query) {
-    searchProjects.clear();
-    return;
-  }
+  if (!query) return;
   positionSearch();
   const bookmarkSection = [];
   for (const [title, entries] of searchIndex) {
-    const results = entries.filter(entry => entry.key.includes(query));
+    const results = entries.filter(entry => entry.keys.some(key => key.includes(query)));
     if (!results.length) continue;
     const bookmarks = title === "Bookmarks";
     const list = searchElement("div", bookmarks ? "search-links" : "widget-column");
@@ -168,35 +168,21 @@ function renderSearch() {
   if (settings.docker_enabled === "true" && Date.now() - dockerInventoryTime >= 10000) refreshDockerPage();
 }
 
-function dockerMatches(containers, query) {
-  const projects = new Map();
-  const singles = [];
-  for (const container of containers) {
-    if (container.project?.toLowerCase().includes(query)) {
-      if (!projects.has(container.project)) projects.set(container.project, []);
-      projects.get(container.project).push(container);
-    } else if (container.name.toLowerCase().includes(query)) singles.push(container);
-  }
-  return {projects, singles};
-}
-
 function renderDockerSearch() {
   const area = $("#search-results .search-docker");
   if (!area) return;
   area.replaceChildren();
   if (settings.docker_enabled === "true") {
-    const {projects, singles} = dockerMatches(dockerInventory || [], $("#search").value.trim().toLowerCase());
-    const action = projects.size || singles.length ? dockerActionMessage : "";
+    const query = $("#search").value.trim().toLowerCase();
+    const matches = (dockerInventory || []).filter(container =>
+      container.name.toLowerCase().includes(query) || container.project?.toLowerCase().includes(query));
+    const action = matches.length ? dockerActionMessage : "";
     const status = dockerInventoryError || action || (dockerInventory ? "" : "Loading Docker…");
     if (status) area.append(searchElement("p", "search-status", status));
-    if (projects.size) {
-      area.append(searchElement("h2", "", "Stacks (" + projects.size + ")"));
-      for (const name of [...projects.keys()].sort()) area.append(dockerStack(name, projects.get(name), searchProjects));
-    }
-    if (singles.length) {
+    if (matches.length) {
       const rows = searchElement("ul", "docker-rows");
-      rows.append(...singles.map(dockerContainerRow));
-      area.append(searchElement("h2", "", "Containers (" + singles.length + ")"), rows);
+      rows.append(...matches.map(dockerContainerRow));
+      area.append(searchElement("h2", "", "Containers (" + matches.length + ")"), rows);
     }
   }
   $(".search-empty").hidden = Boolean(searchPanel.querySelector("h2, .search-status"));

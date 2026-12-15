@@ -1,6 +1,7 @@
 # Changelog
 
 ## v2.2.0
+- Show the contents of matching widget sections, bookmark folders, and Docker stacks directly in search results.
 - Preloaded stacks and standalone containers before opening the Docker page.
 - Moved Bookmarks to the end of global search results.
 - Matched the search results flyout to the search sites background color and made it opaque.

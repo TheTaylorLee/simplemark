@@ -1643,14 +1643,27 @@ test("global results preserve the tree, show paths and include enabled pages and
   assert.equal(link.focused, true);
   type("sonarr");
   assert.equal(panel.children[0].textContent, "Widgets (1)");
-  type("Tools");
+  for (const query of ["Tools", "HOME"]) {
+    type(query);
+    assert.equal(panel.children[1].textContent, "Bookmarks (1)");
+    assert.equal(panel.children[2].children[0].href, "https://example.test");
+  }
+  run(`widgets[0].name = "Library";
+    widgets[2].sectionId = "s";
+    widgets[2].page = 1;
+    rebuildSearchIndex();`);
+  type("LIBR");
+  assert.equal(panel.children[0].textContent, "Shortcuts (1)");
+  assert.equal(panel.children[2].textContent, "Widgets (1)");
+  assert.equal(panel.children[3].children[0].dataset.widgetId, "b");
+  type("missing");
   assert.equal(select(".search-empty").hidden, false);
   type(" ");
   assert.equal(panel.hidden, true);
   assert.deepEqual(select("#bookmark-list").children, ["unchanged"]);
 });
 
-test("Docker inventory warms once, shares requests and keeps stack members together", async () => {
+test("Docker inventory warms once, shares requests and lists matching stack members directly", async () => {
   const {run, select, type} = searchContext();
   select("#docker-page").hidden = true;
   select("#search-results").hidden = true;
@@ -1669,11 +1682,9 @@ test("Docker inventory warms once, shares requests and keeps stack members toget
   assert.equal(stack.dataset.project, "demo");
   assert.equal(standalone.children[0].textContent, "Standalone containers");
   const area = select(".search-docker");
-  assert.equal(area.children[0].textContent, "Stacks (1)");
-  assert.equal(area.children[1].open, false);
-  assert.equal(area.children[1].children[1].children.length, 2);
-  assert.equal(area.children[2].textContent, "Containers (1)");
-  assert.equal(area.children[3].children[0].children[2].children.length, 6);
+  assert.equal(area.children[0].textContent, "Containers (3)");
+  assert.equal(area.children[1].children.length, 3);
+  assert.equal(area.children[1].children[0].children[2].children.length, 6);
   type("web");
   assert.equal(select(".search-docker").children[0].textContent, "Containers (1)");
   assert.equal(run("calls"), 1);
