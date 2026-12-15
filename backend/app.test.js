@@ -1565,6 +1565,11 @@ test("search and dashboard share one widget request and refresh timer", async ()
 function searchContext() {
   const elements = new Map();
   class SearchElement extends Element {
+    hidePopover() {}
+    replaceChildren(fragment) {
+      super.replaceChildren();
+      if (fragment) this.append(...fragment.children);
+    }
     prepend(item) { this.children.unshift(item); }
     append(...items) {
       for (const item of items) {
@@ -1592,6 +1597,7 @@ function searchContext() {
     Element: SearchElement, ResizeObserver: Observer, IntersectionObserver: Observer, setInterval() {},
     window: {matchMedia: () => new SearchElement(), addEventListener() {}, setTimeout() {}},
     document: Object.assign(new SearchElement(), {
+      createDocumentFragment: () => new SearchElement(),
       querySelector: select, createElement: () => new SearchElement(), createElementNS: () => new SearchElement(),
       visibilityState: "visible", hasFocus: () => true,
     }),
@@ -1624,12 +1630,13 @@ test("global results preserve the tree, show paths and include enabled pages and
   type(" MeDia ");
   assert.equal(panel.hidden, false);
   assert.deepEqual(panel.children.filter(e => e.className === "").map(e => e.textContent),
-    ["Bookmarks (1)", "Shortcuts (1)", "Widgets (1)"]);
-  const link = panel.children[1].children[0];
+    ["Shortcuts (1)", "Widgets (1)", "Bookmarks (1)"]);
+  assert.equal(panel.children[4], select(".search-docker"));
+  const link = panel.children[6].children[0];
   assert.equal(link.children[2].children[0].textContent, "Home / Tools");
   assert.equal(link.target, "_blank");
-  assert.equal(panel.children[3].children[0].draggable, false);
-  assert.equal(panel.children[5].children[0].dataset.widgetId, "b");
+  assert.equal(panel.children[1].children[0].draggable, false);
+  assert.equal(panel.children[3].children[0].dataset.widgetId, "b");
   panel.querySelectorAll = () => [link];
   link.getClientRects = () => [1];
   input.onkeydown({key:"ArrowDown", preventDefault() {}});
@@ -1657,6 +1664,10 @@ test("Docker inventory warms once, shares requests and keeps stack members toget
   run('resolveInventory([{name:"demo-web",project:"demo"}, {name:"db",project:"demo"}, {name:"demo-alone"}])');
   await pending;
   type("demo");
+  assert.equal(select("#docker-page").hidden, true);
+  const [stack, standalone] = select("#docker-containers").children;
+  assert.equal(stack.dataset.project, "demo");
+  assert.equal(standalone.children[0].textContent, "Standalone containers");
   const area = select(".search-docker");
   assert.equal(area.children[0].textContent, "Stacks (1)");
   assert.equal(area.children[1].open, false);
@@ -1676,8 +1687,8 @@ test("broad bookmark searches render ordered batches and retain complete paths",
     rebuildSearchIndex();
   `);
   type("page");
-  const list = panel.children[1];
-  assert.equal(panel.children[0].textContent, "Bookmarks (1001)");
+  const list = panel.children[2];
+  assert.equal(panel.children[1].textContent, "Bookmarks (1001)");
   assert.equal(list.children.length, 101);
   list.children[100].onclick();
   assert.equal(list.children[100].title, "Page 100 — " + "Root".repeat(100));
@@ -1698,6 +1709,6 @@ test("Docker errors leave matching bookmarks accessible", async () => {
   `);
   type("page");
   await new Promise(setImmediate);
-  assert.equal(panel.children[0].textContent, "Bookmarks (1)");
+  assert.equal(panel.children[1].textContent, "Bookmarks (1)");
   assert.equal(select(".search-docker").children[0].textContent, "Docker unavailable");
 });

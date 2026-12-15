@@ -208,7 +208,7 @@ async function refreshDockerPage(force = false) {
     dockerInventory = containers;
     dockerInventoryError = "";
     if (!force && dockerControlsActive()) return;
-    if (!page.hidden) renderDockerContainers(containers);
+    renderDockerContainers(containers);
     status.textContent = dockerActionMessage;
   } catch (error) {
     dockerInventoryError = error.message.trim();

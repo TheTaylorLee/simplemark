@@ -147,6 +147,7 @@ function renderSearch() {
     return;
   }
   positionSearch();
+  const bookmarkSection = [];
   for (const [title, entries] of searchIndex) {
     const results = entries.filter(entry => entry.key.includes(query));
     if (!results.length) continue;
@@ -157,9 +158,11 @@ function renderSearch() {
     } else {
       for (const result of results) list.append(renderWidget(result.item, true));
     }
-    searchPanel.append(searchElement("h2", "", title + " (" + results.length + ")"), list);
+    const heading = searchElement("h2", "", title + " (" + results.length + ")");
+    if (bookmarks) bookmarkSection.push(heading, list);
+    else searchPanel.append(heading, list);
   }
-  searchPanel.append(searchElement("div", "search-docker"), searchElement("p", "search-empty", "No results"));
+  searchPanel.append(searchElement("div", "search-docker"), ...bookmarkSection, searchElement("p", "search-empty", "No results"));
   renderDockerSearch();
   searchPanel.scrollTop = 0;
   if (settings.docker_enabled === "true" && Date.now() - dockerInventoryTime >= 10000) refreshDockerPage();

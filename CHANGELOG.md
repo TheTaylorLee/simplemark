@@ -1,6 +1,8 @@
 # Changelog
 
 ## v2.2.0
+- Preloaded stacks and standalone containers before opening the Docker page.
+- Moved Bookmarks to the end of global search results.
 - Matched the search results flyout to the search sites background color and made it opaque.
 - Added a global search flyout with bookmark paths, interactive widgets and shortcuts, and Docker container and stack controls. Search leaves the dashboard in place and shares live data with it.
 

@@ -59,6 +59,7 @@
   collapsed sections. Share data and refresh timers across copies. Search cards
   support operational controls without layout editing. Share Docker inventory
   and pending actions with the Docker page while keeping stack expansion separate.
+  Render the initial inventory on the Docker page even while it is hidden.
 - Docker stack redeploy takes the same project lock as container actions. Check
   every deployed service and replica against the same Compose source, prepare
   all images, and recheck mounts before recreating containers. Preserve replica
