@@ -96,6 +96,16 @@ function renderEntries(entries) {
   }
 }
 
+function formatBytes(bytes) {
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let unit = 0;
+  while (bytes >= 1024 && unit < units.length - 1) {
+    bytes /= 1024;
+    unit++;
+  }
+  return bytes.toLocaleString(undefined, { maximumFractionDigits: 2 }) + " " + units[unit];
+}
+
 async function loadEntries() {
   setStatus("Loading database entries...");
   const query = new URLSearchParams({ prefix: $("#key-prefix").value, limit: "50" });
@@ -103,6 +113,10 @@ async function loadEntries() {
   if (cursor) query.set("cursor", cursor);
   try {
     const result = await api(`/api/db/entries?${query}`);
+    const usage = result.diskUsage;
+    $("#db-usage").textContent = usage
+      ? `Disk usage ${formatBytes(usage.allocatedBytes)} · Apparent size ${formatBytes(usage.apparentBytes)}`
+      : "Disk usage unavailable";
     renderEntries(result.entries);
     hasMore = result.hasMore;
     nextCursor = result.nextCursor;

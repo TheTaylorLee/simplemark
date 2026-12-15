@@ -11,6 +11,8 @@ button, input, select, textarea { font: inherit; }
 .db-header { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 20px; }
 .db-header h1 { margin: 0; font-size: clamp(24px, 4vw, 34px); }
 .eyebrow { margin: 0 0 3px; color: #93c5fd; font-size: 12px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+.db-usage { margin: 0 0 20px; color: #cbd5e1; font-size: 14px; }
+.db-usage strong { color: #f9fafb; font-size: 15px; }
 .toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
 .toolbar label { font-weight: 600; }
 .toolbar input, dialog input, dialog select, dialog textarea {

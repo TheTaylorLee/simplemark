@@ -680,16 +680,21 @@ func TestDBEntryHandlersPaginateAndKeepStoreSynchronized(t *testing.T) {
 	request := httptest.NewRequest(http.MethodGet, "/api/db/entries?prefix=db-test%3A&limit=2", nil)
 	response := httptest.NewRecorder()
 	dbEntriesHandler(response, request)
-	var page struct {
-		Entries    []dbEntry `json:"entries"`
-		NextCursor string    `json:"nextCursor"`
-		HasMore    bool      `json:"hasMore"`
+	type dbPage struct {
+		Usage      *diskUsage `json:"diskUsage"`
+		Entries    []dbEntry  `json:"entries"`
+		NextCursor string     `json:"nextCursor"`
+		HasMore    bool       `json:"hasMore"`
 	}
+	var page dbPage
 	if response.Code != http.StatusOK {
 		t.Fatalf("list returned %d: %s", response.Code, response.Body.String())
 	}
 	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil {
 		t.Fatal(err)
+	}
+	if page.Usage == nil || page.Usage.Apparent <= 0 || page.Usage.Allocated <= 0 {
+		t.Fatalf("missing database usage: %+v", page.Usage)
 	}
 	if len(page.Entries) != 2 || page.Entries[0].Key != "db-test:a" ||
 		page.Entries[1].Key != "db-test:b" || !page.HasMore || page.NextCursor != "db-test:b" {
@@ -707,11 +712,7 @@ func TestDBEntryHandlersPaginateAndKeepStoreSynchronized(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("second page returned %d: %s", response.Code, response.Body.String())
 	}
-	page = struct {
-		Entries    []dbEntry `json:"entries"`
-		NextCursor string    `json:"nextCursor"`
-		HasMore    bool      `json:"hasMore"`
-	}{}
+	page = dbPage{}
 	if err := json.Unmarshal(response.Body.Bytes(), &page); err != nil {
 		t.Fatal(err)
 	}
