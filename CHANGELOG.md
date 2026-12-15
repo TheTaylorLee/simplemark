@@ -1,5 +1,8 @@
 # Changelog
 
+## v2.4.0
+- Show allocated and apparent database sizes, reduce new value log sizes and reclaim eligible closed logs at startup and every 15 minutes.
+
 ## v2.3.0
 - Show scrollbars in Docker logs and allow turning line wrapping off.
 - Toggle line numbers and update the shared recent log count directly in the Docker logs dialog.

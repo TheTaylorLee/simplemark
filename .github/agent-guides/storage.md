@@ -14,3 +14,10 @@
 - Full ZIP backup and restore lives in `backend/backup.go` and **Settings →
   General**. Preserve the format and compatibility requirements in the root
   agent guide.
+- Keep the 64 MiB value log target compatible with backup values and retain
+  the default memtable size for restore transactions. Compact level zero on clean shutdown. At startup
+  and every 15 minutes, try
+  up to five value log rewrites at a 0.5 discard ratio, yielding to backup
+  and restore. Stop maintenance before closing Badger.
+- The database viewer reports allocated and apparent bytes for regular files
+  in the Badger directory. Keep entry browsing available if measurement fails.

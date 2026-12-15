@@ -16,12 +16,14 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -149,7 +151,12 @@ func (store *Store) Node(id int64) (Node, bool) {
 }
 
 func openStore(path string) (*Store, error) {
-	options := badger.DefaultOptions(filepath.Join(path, "badger")).WithLogger(nil)
+	// Compact pending updates on clean shutdown so the next startup can
+	// reclaim obsolete values even on low-write installations.
+	options := badger.DefaultOptions(filepath.Join(path, "badger")).
+		WithValueLogFileSize(64 << 20).
+		WithCompactL0OnClose(true).
+		WithLogger(nil)
 	db, err := badger.Open(options)
 	if err != nil {
 		return nil, err
@@ -347,6 +354,12 @@ func setDefaults(state *AppState) {
 }
 
 func main() {
+	if err := runServer(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func runServer() error {
 	dataDir = env("DATA_DIR", "/data")
 	faviconDir = filepath.Join(dataDir, "favicons")
 	backgroundDir = filepath.Join(dataDir, "backgrounds")
@@ -354,20 +367,20 @@ func main() {
 	searchIconDir = filepath.Join(dataDir, "search-icons")
 	widgetIconDir = filepath.Join(dataDir, "widget-icons")
 	if err := os.MkdirAll(dataDir, 0755); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	if err := checkInterruptedRestore(dataDir); err != nil {
-		log.Fatal(err)
+		return err
 	}
 	for _, directory := range []string{faviconDir, backgroundDir, iconDir, searchIconDir, widgetIconDir} {
 		if err := os.MkdirAll(directory, 0755); err != nil {
-			log.Fatal(err)
+			return err
 		}
 	}
 	var err error
 	appStore, err = openStore(dataDir)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	defer appStore.db.Close()
 	registerAuthResetSignal()
@@ -418,7 +431,26 @@ func main() {
 	}()
 	port := env("PORT", "8090")
 	log.Printf("Simplemark listening on http://0.0.0.0:%s", port)
-	log.Fatal(http.ListenAndServe("0.0.0.0:"+port, withDockerTerminal(backupMiddleware(authenticationMiddleware(mux)))))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	server := &http.Server{Addr: "0.0.0.0:" + port, Handler: withDockerTerminal(backupMiddleware(authenticationMiddleware(mux)))}
+	serverErr := make(chan error, 1)
+	go func() { serverErr <- server.ListenAndServe() }()
+	ticker := time.NewTicker(15 * time.Minute)
+	defer ticker.Stop()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		maintainDatabase(ctx, ticker.C, appStore.db.RunValueLogGC)
+	}()
+	defer func() { stop(); <-done }()
+	select {
+	case err := <-serverErr:
+		return err
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return server.Shutdown(shutdown)
+	}
 }
 
 func dbPageHandler(w http.ResponseWriter, r *http.Request) {
@@ -503,6 +535,7 @@ func dbEntriesHandler(w http.ResponseWriter, r *http.Request) {
 		limit = parsed
 	}
 
+	usage := databaseUsage(appStore.db.Opts().Dir)
 	appStore.mu.RLock()
 	defer appStore.mu.RUnlock()
 	entries := make([]dbEntry, 0, limit)
@@ -544,7 +577,7 @@ func dbEntriesHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jsonOut(w, http.StatusOK, map[string]any{
-		"entries": entries, "nextCursor": nextCursor, "hasMore": hasMore,
+		"diskUsage": usage, "entries": entries, "nextCursor": nextCursor, "hasMore": hasMore,
 	})
 }
 
