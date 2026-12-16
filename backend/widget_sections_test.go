@@ -375,3 +375,71 @@ func TestWidgetSectionPersistenceAndValidation(t *testing.T) {
 		t.Fatalf("accepted section on different side: %d %s", response.Code, response.Body.String())
 	}
 }
+
+func TestCloneWidgetSection(t *testing.T) {
+	backupTestStore(t)
+	setupCredentials(t, "tester", "section-password")
+	oldDir := widgetIconDir
+	widgetIconDir = t.TempDir()
+	t.Cleanup(func() { widgetIconDir = oldDir })
+	filename := "0123456789abcdef01234567.svg"
+	path, err := widgetCustomIconPath(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(widgetIconDir+"/custom", 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, defaultWidgetIcon, 0644); err != nil {
+		t.Fatal(err)
+	}
+	initial := []WidgetConfig{
+		{ID: "tools", Type: "section", Name: "Tools", Side: "right", Width: 2, Height: 1, CustomIcon: filename},
+		{ID: "quotes", Type: "stocks", Name: "Quotes", Side: "right", Width: 3, Height: 2, SectionID: "tools", SortOrder: 1, Options: map[string]string{"symbol": "ABC", "api_key": "private-test-key"}},
+		{ID: "link", Type: "shortcut", Name: "Link", Side: "right", SectionID: "tools", Href: "https://example.com", Width: 1, Height: 1, CustomIcon: filename},
+		{ID: "outside", Type: "shortcut", Name: "Outside", Href: "https://example.com", Width: 1, Height: 1},
+	}
+	if err := appStore.Update(func(state *AppState) error { return saveWidgetConfigs(state, initial) }); err != nil {
+		t.Fatal(err)
+	}
+	clone := func() *httptest.ResponseRecorder {
+		response := httptest.NewRecorder()
+		widgetConfigsHandler(response, httptest.NewRequest(http.MethodPost, "/api/widgets?cloneFrom=tools", strings.NewReader(`{"type":"section","name":"Copy","width":2,"height":1,"page":3,"collapsed":true}`)))
+		return response
+	}
+	response := clone()
+	if response.Code != http.StatusCreated || strings.Contains(response.Body.String(), "private-test-key") {
+		t.Fatalf("clone response failed: %d", response.Code)
+	}
+	state := appStore.Snapshot()
+	saved, err := widgetConfigs(state)
+	if err != nil || len(saved) != 7 {
+		t.Fatalf("clone result: %d widgets, %v", len(saved), err)
+	}
+	section, stock, link := saved[4], saved[5], saved[6]
+	if section.ID == "tools" || section.Name != "Copy" || !section.Collapsed || stock.ID == "quotes" || link.ID == "link" || stock.SectionID != section.ID || link.SectionID != section.ID || stock.Page != 3 || link.Page != 3 || stock.Side != "" || link.Side != "" || stock.SortOrder != 1 || link.SortOrder != 0 || stock.Height != 2 || link.Href != initial[2].Href {
+		t.Fatal("incorrect clone placement or contents")
+	}
+	if strings.Contains(state.Settings[widgetSettingsKey], "private-test-key") || stock.Options["api_key"] != "private-test-key" || saved[1].Options["api_key"] != "private-test-key" || saved[1].SectionID != "tools" {
+		t.Fatal("credential round trip or source failed")
+	}
+	if link.CustomIcon == section.CustomIcon {
+		t.Fatal("shared icon")
+	}
+	for _, icon := range []string{link.CustomIcon, section.CustomIcon} {
+		copyPath, err := widgetCustomIconPath(icon)
+		if err != nil || copyPath == path {
+			t.Fatal("expected independent icon")
+		}
+		data, err := os.ReadFile(copyPath)
+		if err != nil || !bytes.Equal(data, defaultWidgetIcon) {
+			t.Fatal("icon copy failed")
+		}
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if clone().Code == http.StatusCreated || appStore.Snapshot().Settings[widgetSettingsKey] != state.Settings[widgetSettingsKey] {
+		t.Fatal("saved partial clone after icon failure")
+	}
+}

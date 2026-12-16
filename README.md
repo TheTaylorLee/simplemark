@@ -20,6 +20,7 @@ Simplemark organizes bookmarks and folders in a searchable tree served in a simp
 - Customizable service widgets with drag-and-drop layouts, resizable cards, themed styling, and multiple dashboard pages.
 - Widget shortcuts (bookmarks) that can be added to widget areas for quick access to frequently used services.
 - Collapsible widget sections that can contain widgets and shortcuts.
+- Right-click a section header and choose **Clone section**. Rename the copy or select a destination page before saving. Its widgets, shortcuts, credentials and icons can be changed independently.
 - Configurable, sortable search providers, backgrounds, colors, and icons.
 - Docker container and stack management features including start, stop, restart, redeploy, view logs, and terminal access.
 

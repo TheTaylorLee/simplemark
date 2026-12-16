@@ -342,6 +342,38 @@ test("widget refresh keeps its deadline across rerenders and displays data after
   assert.equal(latest.children[0], marker);
 });
 
+test("stocks use a per-card interval and manual refresh restarts the countdown", async () => {
+  const {context, requests, timers, advance} = widgetLoadingContext();
+  const widget = {id: "stock", type: "stocks"};
+  const target = Object.assign(new Element(), {isConnected: true});
+  context.settings.widget_refresh_interval = "1";
+  assert.equal(context.widgetRefreshInterval(widget), 1800000);
+  widget.options = {refresh_minutes: "5"};
+  const initial = context.loadWidgetData(widget, target);
+  context.scheduleWidgetRefresh(widget, target);
+  requests[0].resolve({value: "first"});
+  await initial;
+  advance(60000);
+  await context.loadWidgetData(widget, target);
+  assert.equal(requests.length, 1);
+  const manual = context.loadWidgetData(widget, target, true);
+  requests[1].resolve({value: "updated"});
+  await manual;
+  assert.equal(target.textContent, "updated");
+  advance(240000);
+  const [id, timer] = timers.entries().next().value;
+  assert.equal(timer.delay, 300000);
+  timers.delete(id);
+  await timer.callback();
+  assert.equal(requests.length, 2);
+  assert.equal(timers.values().next().value.delay, 60000);
+  advance(60000);
+  const automatic = timers.values().next().value.callback();
+  requests[2].resolve({value: "next"});
+  await automatic;
+  assert.equal(target.textContent, "next");
+});
+
 test("weather requests are limited to hourly intervals even after a failed refresh", async () => {
   const {context, requests, timers, events, advance} = widgetLoadingContext();
   const widget = {id: "weather", type: "weather"};
@@ -1155,7 +1187,7 @@ test("section editor uploads, clears and retries a failed new icon without creat
   const alerts = [];
   let failUpload = true;
   const context = {
-    $: selector => elements[selector], widgets: [], editingSectionId: null, activeWidgetPage: 0, settings: {}, DOCKER_WIDGET_PAGE: 5, selectedWidgetPage: () => 0,
+    $: selector => elements[selector], widgets: [], editingSectionId: null, cloningSection: null, TextEncoder, activeWidgetPage: 0, settings: {}, DOCKER_WIDGET_PAGE: 5, selectedWidgetPage: () => 0,
     pendingSectionPage: 0, pendingSectionSide: "left",
     alert: message => alerts.push(message),
     api: async (url, options) => {
@@ -1228,6 +1260,20 @@ test("section editor uploads, clears and retries a failed new icon without creat
   elements["#widget-section-name"].value = "Moved to Home";
   await elements["#widget-section-form"].onsubmit({preventDefault() {}});
   assert.equal(calls.at(-1).body.side, "left");
+
+  const sourceSection = {id: "original", type: "section", name: "Tools", page: 0, side: "right", width: 2, collapsed: true, icon: "★"};
+  context.widgets = [sourceSection];
+  context.openWidgetSectionDialog(sourceSection, 0, "right", true);
+  assert.equal(elements["#widget-section-name"].value, "Clone Tools");
+  await elements["#widget-section-form"].onsubmit({preventDefault() {}});
+  const clone = calls.at(-1);
+  assert.equal(clone.method, "POST");
+  assert.equal(clone.url, "/api/widgets?cloneFrom=original");
+  assert.equal(clone.body.side, "right");
+  assert.equal(clone.body.icon, "★");
+  assert.equal(clone.body.collapsed, true);
+  assert.equal(clone.body.width, 2);
+  assert.equal(context.widgets[0].name, "Tools");
 });
 
 function renderers() {
@@ -1809,4 +1855,19 @@ test("Docker logs use the saved count and Apply updates only that setting before
   assert.equal(run("dockerSettingsPayload().docker_log_lines"), "250");
   assert.equal(run("settings.docker_log_lines"), "250");
   assert.deepEqual([...run("logCalls")], ["/api/docker/containers/abc/logs", "/api/settings", "/api/docker/containers/abc/logs"]);
+});
+
+test("stock table keeps column order and colors only nonzero percentages when enabled", () => {
+  const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const context = {document: {createElement: () => new Element()}};
+  vm.runInNewContext(source.slice(source.indexOf("function renderStockTable("), source.indexOf("function renderWidgetValues(")), context);
+  for (const colorPercent of [true, false]) {
+    const target = new Element();
+    const headers = ["Symbol", "Day %", "Change"];
+    context.renderStockTable(target, {headers, colorPercent, rows: [["ABC", "-3.00%", "-2.00"], ["DEF", "+1.25%", "+2.00"], ["XYZ", "+0.00%", "0.00"]]});
+    const [head, body] = target.children[0].children;
+    assert.deepEqual(head.children[0].children.map(cell => cell.textContent), headers);
+    assert.deepEqual(body.children.map(row => row.children[1].className || ""),
+      [colorPercent ? "stock-loss" : "", colorPercent ? "stock-gain" : "", ""]);
+  }
 });

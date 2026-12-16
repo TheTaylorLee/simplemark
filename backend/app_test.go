@@ -1004,7 +1004,7 @@ func TestPreserveWidgetSecretsRetainsNamedCredentialOnEdit(t *testing.T) {
 	}
 }
 
-func TestWidgetUpdatePreservesAndRedactsNamedSecretOptions(t *testing.T) {
+func TestWidgetUpdateAndClonePreserveAndRedactNamedSecretOptions(t *testing.T) {
 	oldStore := appStore
 	store, err := openStore(t.TempDir())
 	if err != nil {
@@ -1053,6 +1053,16 @@ func TestWidgetUpdatePreservesAndRedactsNamedSecretOptions(t *testing.T) {
 	}
 	if len(saved) != 1 || saved[0].Options["key"] != "saved-client-token" {
 		t.Fatalf("widget update did not preserve the saved token: %#v", saved)
+	}
+
+	response = httptest.NewRecorder()
+	widgetConfigsHandler(response, httptest.NewRequest(http.MethodPost, "/api/widgets?cloneFrom=gotify-test", bytes.NewReader(body)))
+	if response.Code != http.StatusCreated || strings.Contains(response.Body.String(), "saved-client-token") {
+		t.Fatalf("unexpected clone response status or leaked token: %d", response.Code)
+	}
+	saved, err = widgetConfigs(appStore.Snapshot())
+	if err != nil || len(saved) != 2 || saved[1].ID == original.ID || saved[1].Options["key"] != "saved-client-token" {
+		t.Fatal("clone did not preserve credentials under a new ID")
 	}
 }
 

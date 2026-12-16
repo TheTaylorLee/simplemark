@@ -87,6 +87,7 @@ type WidgetConfig struct {
 }
 
 type WidgetData struct {
+	Stocks          *stockTable      `json:"stocks,omitempty"`
 	DiskUsedPercent *float64         `json:"diskUsedPercent,omitempty"`
 	Weather         *weatherForecast `json:"weather,omitempty"`
 	Fields          []WidgetValue    `json:"fields"`
@@ -698,7 +699,7 @@ func normalizeStoredWidgetConfigs(state *AppState) error {
 			}
 			changed = true
 		}
-		if len(widgets[index].Fields) > 4 {
+		if widgets[index].Type != "stocks" && len(widgets[index].Fields) > 4 {
 			widgets[index].Fields = widgets[index].Fields[:4]
 			changed = true
 		}
@@ -727,6 +728,7 @@ func saveWidgetConfigs(state *AppState, widgets []WidgetConfig) error {
 		if err != nil {
 			return err
 		}
+		widgets = nil // Decode into fresh maps even when cloned children share their source options.
 		if err := json.Unmarshal(raw, &widgets); err != nil {
 			return err
 		}
@@ -749,6 +751,8 @@ func sanitizedWidget(widget WidgetConfig) WidgetConfig {
 	copy := widget
 	if widget.Type == "disk-space" {
 		copy.Fields = diskSpaceFields(widget)
+	} else if widget.Type == "stocks" {
+		copy.Fields = stockFields(widget.Fields)
 	}
 	copy.Options = make(map[string]string, len(widget.Options))
 	for key, value := range widget.Options {
@@ -793,6 +797,35 @@ func preserveWidgetSecrets(input *WidgetConfig, previous WidgetConfig) {
 	}
 }
 
+func cloneWidgetSection(widgets []WidgetConfig, sourceID string, section *WidgetConfig, clonedIcons *[]string) ([]WidgetConfig, error) {
+	copies := []WidgetConfig{*section}
+	for _, child := range widgets {
+		if child.SectionID != sourceID || child.Type == "section" {
+			continue
+		}
+		id, err := newWidgetID()
+		if err != nil {
+			return nil, errors.New("Could not create widget ID")
+		}
+		child.ID, child.SectionID = id, section.ID
+		child.Page, child.Side = section.Page, section.Side
+		copies = append(copies, child)
+	}
+	for i := range copies {
+		if copies[i].CustomIcon == "" {
+			continue
+		}
+		name, err := cloneWidgetIcon(copies[i].CustomIcon)
+		if err != nil {
+			return nil, errors.New("Could not copy a section or widget icon")
+		}
+		*clonedIcons = append(*clonedIcons, name)
+		copies[i].CustomIcon = name
+	}
+	section.CustomIcon = copies[0].CustomIcon
+	return append(widgets, copies...), nil
+}
+
 func widgetConfigsHandler(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -812,10 +845,7 @@ func widgetConfigsHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		input.CustomIcon = ""
-		if err := validateWidgetConfig(input); err != nil {
-			jsonOut(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
-			return
-		}
+		cloneFrom := r.URL.Query().Get("cloneFrom")
 		id, err := newWidgetID()
 		if err != nil {
 			jsonOut(w, http.StatusInternalServerError, map[string]string{"error": "Could not create widget ID"})
@@ -823,9 +853,34 @@ func widgetConfigsHandler(w http.ResponseWriter, r *http.Request) {
 		}
 		input.ID = id
 		var validationErr error
+		var clonedIcons []string
 		err = appStore.Update(func(state *AppState) error {
 			widgets, err := widgetConfigs(*state)
 			if err != nil {
+				return err
+			}
+			if cloneFrom != "" {
+				found := false
+				for _, source := range widgets {
+					if source.ID == cloneFrom && source.Type == input.Type {
+						if input.Type == "section" {
+							if r.URL.Query().Get("clearIcon") != "true" {
+								input.CustomIcon = source.CustomIcon
+							}
+						} else {
+							preserveWidgetSecrets(&input, source)
+						}
+						found = true
+						break
+					}
+				}
+				if !found {
+					validationErr = errors.New("Matching source widget not found")
+					return validationErr
+				}
+			}
+			if err := validateWidgetConfig(input); err != nil {
+				validationErr = err
 				return err
 			}
 			if err := validateWidgetSection(input, widgets); err != nil {
@@ -833,10 +888,22 @@ func widgetConfigsHandler(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 			input.SortOrder = len(widgets)
-			widgets = append(widgets, input)
+			if cloneFrom != "" && input.Type == "section" {
+				widgets, err = cloneWidgetSection(widgets, cloneFrom, &input, &clonedIcons)
+				if err != nil {
+					return err
+				}
+			} else {
+				widgets = append(widgets, input)
+			}
 			return saveWidgetConfigs(state, widgets)
 		})
 		if err != nil {
+			for _, filename := range clonedIcons {
+				if cleanupErr := removeWidgetCustomIcon(filename); cleanupErr != nil {
+					log.Printf("remove cloned widget icon: %v", cleanupErr)
+				}
+			}
 			if validationErr != nil {
 				jsonOut(w, http.StatusBadRequest, map[string]string{"error": validationErr.Error()})
 				return
@@ -1536,7 +1603,7 @@ func validateWidgetConfig(widget WidgetConfig) error {
 	if widget.Width < 1 || widget.Width > maxWidth || widget.Height < 1 || widget.Height > maxHeight {
 		return fmt.Errorf("Width must be between 1 and %d columns and height between 1 and %d rows", maxWidth, maxHeight)
 	}
-	if len(widget.Fields) > 4 {
+	if widget.Type != "stocks" && len(widget.Fields) > 4 {
 		return errors.New("A widget can display at most four fields")
 	}
 	if widget.CustomIcon != "" && !validWidgetCustomIconName(widget.CustomIcon) {
@@ -1693,6 +1760,15 @@ func validateWidgetConfig(widget WidgetConfig) error {
 	if widget.Type == "customapi" && widget.Options["display"] == "dynamic-list" &&
 		(strings.TrimSpace(widget.Options["name_path"]) == "" || strings.TrimSpace(widget.Options["label_path"]) == "") {
 		return errors.New("Dynamic-list display requires name and value JSON paths")
+	}
+	if widget.Type == "stocks" {
+		if raw := widget.Options["refresh_minutes"]; raw != "" {
+			if _, err := strconv.Atoi(raw); err != nil {
+				return errors.New("Stock refresh interval must be a whole number of minutes")
+			}
+		}
+		_, err := stockSymbols(widget.Options["symbol"])
+		return err
 	}
 	if widget.Type == "disk-space" {
 		_, err := diskSpaceOptionsFromWidget(widget)

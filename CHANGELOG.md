@@ -1,6 +1,11 @@
 # Changelog
 
 ## v2.5.0
+- Clone widget sections with their widgets, shortcuts, saved settings and custom icons.
+- Allow all available Stocks columns to be displayed together.
+- Keep stock column headers visible while scrolling and add optional gain/loss colors. Hide Stocks scrollbars.
+- Clone widgets from their context menu and track up to 20 drag-sortable symbols in a scrollable Stocks card.
+- Use a themed chart icon for Stocks, start new widgets with NASDAQ and refresh every 30 minutes by default, with a per-widget interval and a refresh button.
 - Name untitled bookmarks after their primary domain during Settings imports and browser extension sync.
 
 ## v2.4.0
