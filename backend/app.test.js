@@ -1187,7 +1187,7 @@ test("section editor uploads, clears and retries a failed new icon without creat
   const alerts = [];
   let failUpload = true;
   const context = {
-    $: selector => elements[selector], widgets: [], editingSectionId: null, activeWidgetPage: 0, settings: {}, DOCKER_WIDGET_PAGE: 5, selectedWidgetPage: () => 0,
+    $: selector => elements[selector], widgets: [], editingSectionId: null, cloningSection: null, TextEncoder, activeWidgetPage: 0, settings: {}, DOCKER_WIDGET_PAGE: 5, selectedWidgetPage: () => 0,
     pendingSectionPage: 0, pendingSectionSide: "left",
     alert: message => alerts.push(message),
     api: async (url, options) => {
@@ -1260,6 +1260,20 @@ test("section editor uploads, clears and retries a failed new icon without creat
   elements["#widget-section-name"].value = "Moved to Home";
   await elements["#widget-section-form"].onsubmit({preventDefault() {}});
   assert.equal(calls.at(-1).body.side, "left");
+
+  const sourceSection = {id: "original", type: "section", name: "Tools", page: 0, side: "right", width: 2, collapsed: true, icon: "★"};
+  context.widgets = [sourceSection];
+  context.openWidgetSectionDialog(sourceSection, 0, "right", true);
+  assert.equal(elements["#widget-section-name"].value, "Clone Tools");
+  await elements["#widget-section-form"].onsubmit({preventDefault() {}});
+  const clone = calls.at(-1);
+  assert.equal(clone.method, "POST");
+  assert.equal(clone.url, "/api/widgets?cloneFrom=original");
+  assert.equal(clone.body.side, "right");
+  assert.equal(clone.body.icon, "★");
+  assert.equal(clone.body.collapsed, true);
+  assert.equal(clone.body.width, 2);
+  assert.equal(context.widgets[0].name, "Tools");
 });
 
 function renderers() {

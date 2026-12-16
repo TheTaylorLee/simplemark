@@ -22,6 +22,7 @@
 - The empty widget-area context menu can add a widget, section, or shortcut to
   that page and the clicked Home or Docker widget column. Dragging between the
   Docker columns moves widgets, including sections and their contents.
+- Clone sections with all children using new IDs and independent custom icon files. Preserve child order, encrypted credentials and placement on the destination page and side.
 - Widget sections are non-nested containers stored with widget configurations.
   Keep their contents, placement, and collapse state persistent; moving a
   section, including through its page editor, moves its contents, while deletion

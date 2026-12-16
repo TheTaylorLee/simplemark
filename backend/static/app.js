@@ -18,6 +18,7 @@ const expandedFolders = new Set();
 const BUILTIN_ICON_URL = "/static/default-icon.svg?v=2";
 let draggedWidgetId = null;
 let editingSectionId = null;
+let cloningSection = null;
 let pendingSectionPage = 0;
 let pendingSectionSide = "left";
 let deletingSectionId = null;
@@ -480,6 +481,7 @@ function renderWidgetSection(section, items) {
     event.stopPropagation();
     showWidgetContextMenu(event, [
       {label: "Edit section", run: () => openWidgetSectionDialog(section)},
+      {label: "Clone section", run: () => openWidgetSectionDialog(section, section.page, section.side, true)},
       {label: "Delete section", run: () => {
         deletingSectionId = section.id;
         $("#widget-section-delete-message").textContent = `Delete "${section.name}"? Choose whether to keep its items or delete them too.`;
@@ -2803,13 +2805,7 @@ function openWidgetDialog(type, widget = null, page = pendingWidgetPage, clone =
   nameLabel.textContent = type === "disk-space" ? "Label" : type === "shortcut" ? "Shortcut name" : "Widget name";
   const nameInput = document.createElement("input");
   nameInput.name = "widget-name";
-  let name = clone ? "Clone " : "";
-  const encoder = new TextEncoder();
-  for (const character of widget?.name || definition.name) {
-    if (encoder.encode(name + character).length > 120) break;
-    name += character;
-  }
-  nameInput.value = name;
+  nameInput.value = widgetEditorName(widget?.name || definition.name, clone);
   nameInput.required = true;
   nameInput.maxLength = 120;
   nameLabel.appendChild(nameInput);
@@ -3009,12 +3005,13 @@ function openShortcutDialog(page = selectedWidgetPage(), side = page === 0 || pa
   pendingWidgetSide = side;
   openWidgetDialog("shortcut", null, page);
 }
-function openWidgetSectionDialog(section = null, page = selectedWidgetPage(), side = page === 0 || page === DOCKER_WIDGET_PAGE ? "left" : "") {
+function openWidgetSectionDialog(section = null, page = selectedWidgetPage(), side = page === 0 || page === DOCKER_WIDGET_PAGE ? "left" : "", clone = false) {
   pendingSectionPage = page;
   pendingSectionSide = side;
-  editingSectionId = section?.id || null;
-  $("#widget-section-title").textContent = section ? "Edit widget section" : "Add widget section";
-  $("#widget-section-name").value = section?.name || "";
+  cloningSection = clone ? section : null;
+  editingSectionId = clone ? null : section?.id || null;
+  $("#widget-section-title").textContent = clone ? "Clone section and contents" : section ? "Edit widget section" : "Add widget section";
+  $("#widget-section-name").value = widgetEditorName(section?.name || "", clone);
   $("#widget-section-icon").value = "";
   $("#widget-section-remove-icon").checked = false;
   $("#widget-section-remove-icon-label").hidden = !(section?.customIcon || section?.icon);
@@ -3026,6 +3023,16 @@ function openWidgetSectionDialog(section = null, page = selectedWidgetPage(), si
   $("#widget-section-collapsed").checked = Boolean(section?.collapsed);
   $("#widget-section-dialog").showModal();
   $("#widget-section-name").focus();
+}
+
+function widgetEditorName(value, clone) {
+  let name = clone ? "Clone " : "";
+  const encoder = new TextEncoder();
+  for (const character of value) {
+    if (encoder.encode(name + character).length > 120) break;
+    name += character;
+  }
+  return name;
 }
 
 $("#widget-section-remove-icon").addEventListener("change", () => {
@@ -3042,14 +3049,15 @@ $("#add-section-choice").onclick = () => {
 $("#widget-section-form").onsubmit = async event => {
   event.preventDefault();
   const existing = widgets.find(widget => widget.id === editingSectionId);
+  const original = existing || cloningSection;
   const page = Number($("#widget-section-page").value);
   const section = {
     ...(existing || {type: "section", width: 4, height: 1}),
     page,
-    side: existing && page === existing.page ? existing.side :
+    side: original && page === original.page ? original.side :
       page === 0 || page === DOCKER_WIDGET_PAGE ? (!existing && page === pendingSectionPage ? pendingSectionSide : "left") : "",
     name: $("#widget-section-name").value.trim(),
-    icon: $("#widget-section-remove-icon").checked ? "" : (existing?.icon || ""),
+    icon: $("#widget-section-remove-icon").checked ? "" : (original?.icon || ""),
     width: Number($("#widget-section-width").value),
     collapsed: $("#widget-section-collapsed").checked,
   };
@@ -3061,7 +3069,8 @@ $("#widget-section-form").onsubmit = async event => {
   const removeIcon = $("#widget-section-remove-icon").checked;
   let saved;
   try {
-    saved = await api(existing ? `/api/widgets/${encodeURIComponent(existing.id)}` : "/api/widgets", {
+    const query = cloningSection ? `?cloneFrom=${encodeURIComponent(cloningSection.id)}${removeIcon ? "&clearIcon=true" : ""}` : "";
+    saved = await api(existing ? `/api/widgets/${encodeURIComponent(existing.id)}` : "/api/widgets" + query, {
       method: existing ? "PUT" : "POST",
       headers: {"Content-Type":"application/json"},
       body: JSON.stringify(section),
@@ -3070,6 +3079,7 @@ $("#widget-section-form").onsubmit = async event => {
     alert(error.message);
     return;
   }
+  cloningSection = null;
   editingSectionId = saved.id;
   if (existing) widgets = widgets.map(widget => widget.id === saved.id ? saved : widget);
   else widgets.push(saved);

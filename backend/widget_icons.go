@@ -643,3 +643,34 @@ func stocksWidgetIcon(style string) []byte {
         <path fill="none" stroke="%s" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M2.5 12.5 8.5 7l5 3L21 2.5M15 2.5h6v6"/>
     </svg>`, bars, trend))
 }
+
+func cloneWidgetIcon(filename string) (string, error) {
+	path, err := widgetCustomIconPath(filename)
+	if err != nil {
+		return "", err
+	}
+	src, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer src.Close()
+	id, err := newWidgetID()
+	if err != nil {
+		return "", err
+	}
+	name := id + filepath.Ext(filename)
+	dest, err := widgetCustomIconPath(name)
+	if err != nil {
+		return "", err
+	}
+	file, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
+	if err != nil {
+		return "", err
+	}
+	n, copyErr := io.Copy(file, io.LimitReader(src, maxWidgetCustomIconBytes+1))
+	if closeErr := file.Close(); copyErr != nil || closeErr != nil || n > maxWidgetCustomIconBytes {
+		_ = os.Remove(dest)
+		return "", errors.New("could not copy custom icon")
+	}
+	return name, nil
+}
