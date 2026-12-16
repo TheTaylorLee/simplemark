@@ -2748,3 +2748,30 @@ func TestNormalizeStoredWidgetConfigsForValidSizesAndFieldLimit(t *testing.T) {
 		t.Fatal("legacy collapsible widget setting was not removed")
 	}
 }
+
+func TestCalendarBrowserDay(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/feed" {
+			fmt.Fprint(w, "BEGIN:VCALENDAR\n", strings.Repeat("BEGIN:VEVENT\nDTSTART;VALUE=DATE:20261213\nSUMMARY:Old\nEND:VEVENT\n", 101),
+				"BEGIN:VEVENT\nDTSTART:20261216T010000Z\nSUMMARY:Meeting\nEND:VEVENT\nEND:VCALENDAR")
+			return
+		}
+		fmt.Fprint(w, `[{"airDate":"2026-12-16","airDateUtc":"2026-12-16T02:00:00Z","title":"Episode","series":{"title":"Show"}}]`)
+	}))
+	defer server.Close()
+	widget := WidgetConfig{Type: "calendar", Options: map[string]string{
+		"view": "agenda", "endpoint": server.URL + "/feed", "sonarr_url": server.URL, "sonarr_api_key": "key", "max_events": "2",
+	}}
+	for _, tc := range []struct{ now, browser, override, day string }{
+		{"2026-12-16T03:00:00Z", "America/Chicago", "", "20261215"},
+		{"2026-12-15T23:00:00Z", "Asia/Tokyo", "", "20261216"},
+		{"2026-12-16T03:00:00Z", "UTC", "America/Chicago", "20261215"},
+	} {
+		widget.Options["timezone"] = tc.override
+		req := httptest.NewRequest(http.MethodGet, "/?now="+tc.now+"&timezone="+tc.browser, nil)
+		data, err := fetchCalendarWidgetData(req, widget, nil)
+		if err != nil || len(data.Items) != 2 || data.Items[0].Value != "Meeting" || data.Items[1].Source != "sonarr" || data.Items[0].Label != tc.day || data.Items[1].Label != tc.day {
+			t.Errorf("%+v: got %+v, %v", tc, data.Items, err)
+		}
+	}
+}

@@ -2024,8 +2024,22 @@ func widgetMediaControlHandler(w http.ResponseWriter, r *http.Request, id string
 func fetchCalendarWidgetData(r *http.Request, calendarWidget WidgetConfig, widgets []WidgetConfig) (WidgetData, error) {
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	now := time.Now().UTC()
-	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	query := r.URL.Query()
+	now, err := time.Parse(time.RFC3339, query.Get("now"))
+	if err != nil {
+		now = time.Now()
+	}
+	location := time.UTC
+	for _, zone := range []string{strings.TrimSpace(calendarWidget.Options["timezone"]), query.Get("timezone")} {
+		if zone != "" {
+			if loc, err := time.LoadLocation(zone); err == nil {
+				location = loc
+				break
+			}
+		}
+	}
+	now = now.In(location)
+	start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, location)
 	previousDays := optionInt(calendarWidget, "previous_days", 0)
 	if previousDays > 0 {
 		start = start.AddDate(0, 0, -previousDays)
@@ -2075,7 +2089,7 @@ func fetchCalendarWidgetData(r *http.Request, calendarWidget WidgetConfig, widge
 		if err != nil {
 			log.Printf("calendar iCalendar feed unavailable for %s (%s): %v", calendarWidget.Name, calendarWidget.ID, err)
 			messages = append(messages, "iCalendar feed unavailable")
-		} else if feed, parseErr := parseWidgetCalendarWithTimezone(body, calendarWidget.Options["timezone"]); parseErr != nil {
+		} else if feed, parseErr := parseCalendarFeed(body, start); parseErr != nil {
 			log.Printf("calendar iCalendar feed invalid for %s (%s): %v", calendarWidget.Name, calendarWidget.ID, parseErr)
 			messages = append(messages, "iCalendar feed unavailable")
 		} else {
@@ -2112,7 +2126,7 @@ func fetchCalendarWidgetData(r *http.Request, calendarWidget WidgetConfig, widge
 		CalendarView:   optionString(calendarWidget, "view", "monthly"),
 		FirstDayInWeek: optionString(calendarWidget, "first_day_in_week", "monday"),
 		MaxEvents:      maxEvents, ShowTime: optionBool(calendarWidget, "show_time", false),
-		Timezone: strings.TrimSpace(calendarWidget.Options["timezone"]),
+		Timezone: location.String(),
 	}, nil
 }
 
@@ -2126,8 +2140,9 @@ func fetchCalendarServiceEvents(ctx context.Context, widget WidgetConfig, start,
 		return nil, errors.New("service calendar URL is invalid")
 	}
 	query := endpoint.Query()
-	query.Set("start", start.Format("2006-01-02"))
-	query.Set("end", end.Format("2006-01-02"))
+	// Service queries use UTC dates. Include the full local day on either side.
+	query.Set("start", start.UTC().Format("2006-01-02"))
+	query.Set("end", end.AddDate(0, 0, 1).UTC().Format("2006-01-02"))
 	switch widget.Type {
 	case "sonarr":
 		query.Set("includeSeries", "true")
@@ -2240,7 +2255,7 @@ func calendarEventTime(event map[string]any, service string, date time.Time) str
 	for _, key := range candidates {
 		if value, ok := event[key].(string); ok {
 			if service == "radarr" {
-				candidate, valid := parseWidgetCalendarDate(value)
+				candidate, valid := parseWidgetCalendarDate(value, date.Location())
 				if !valid || !candidate.Equal(date) {
 					continue
 				}
@@ -2257,7 +2272,12 @@ func calendarEventDateForService(event map[string]any, service string, start, en
 	var candidates []struct{ key, releaseType string }
 	switch service {
 	case "sonarr":
-		candidates = []struct{ key, releaseType string }{{"airDate", ""}, {"airDateUtc", ""}}
+		if value, ok := event["airDateUtc"].(string); ok {
+			if date, valid := parseWidgetCalendarDate(value, start.Location()); valid {
+				return date, "", !date.Before(start) && !date.After(end)
+			}
+		}
+		candidates = []struct{ key, releaseType string }{{"airDate", ""}}
 	case "radarr":
 		candidates = []struct{ key, releaseType string }{
 			{"digitalRelease", "Digital"}, {"inCinemas", "Cinema"}, {"physicalRelease", "Physical"},
@@ -2270,7 +2290,7 @@ func calendarEventDateForService(event map[string]any, service string, start, en
 		if !ok || value == "" {
 			continue
 		}
-		date, ok := parseWidgetCalendarDate(value)
+		date, ok := parseWidgetCalendarDate(value, start.Location())
 		if !ok || date.Before(start) || date.After(end) {
 			continue
 		}
@@ -2288,17 +2308,13 @@ func calendarEventDateForService(event map[string]any, service string, start, en
 	return earliest, strings.Join(releaseTypes, " / "), true
 }
 
-func parseWidgetCalendarDate(value string) (time.Time, bool) {
-	if len(value) >= len("2006-01-02") {
-		if date, err := time.Parse("2006-01-02", value[:len("2006-01-02")]); err == nil {
-			return date, true
-		}
+func parseWidgetCalendarDate(value string, location *time.Location) (time.Time, bool) {
+	if instant, err := time.Parse(time.RFC3339, value); err == nil {
+		local := instant.In(location)
+		return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, location), true
 	}
-	date, err := time.Parse(time.RFC3339, value)
-	if err != nil {
-		return time.Time{}, false
-	}
-	return date.UTC(), true
+	date, err := time.ParseInLocation("2006-01-02", value, location)
+	return date, err == nil
 }
 
 func calendarEventTitle(event map[string]any, service string) string {
@@ -4433,10 +4449,12 @@ func extractFeedImage(content string) string {
 }
 
 func parseWidgetCalendar(body []byte) (WidgetData, error) {
-	return parseWidgetCalendarWithTimezone(body, "")
+	return parseCalendarFeed(body, time.Time{})
 }
 
-func parseWidgetCalendarWithTimezone(body []byte, timezone string) (WidgetData, error) {
+func parseCalendarFeed(body []byte, from time.Time) (WidgetData, error) {
+	timezone := from.Location().String()
+	firstDay := from.Format("20060102")
 	lines := strings.Split(strings.ReplaceAll(string(body), "\r\n", "\n"), "\n")
 	events := make([]WidgetValue, 0, 16)
 	inEvent := false
@@ -4449,9 +4467,14 @@ func parseWidgetCalendarWithTimezone(body []byte, timezone string) (WidgetData, 
 		case line == "BEGIN:VEVENT":
 			inEvent, summary, start, startTimezone = true, "", "", ""
 		case line == "END:VEVENT":
-			if inEvent && summary != "" && len(events) < 100 {
+			if inEvent && summary != "" && (!from.IsZero() || len(events) < 100) {
 				label, eventTime := parseICalendarStart(start, startTimezone, timezone)
-				events = append(events, WidgetValue{Label: label, Value: summary, Time: eventTime})
+				if instant, err := time.Parse(time.RFC3339, eventTime); err == nil {
+					label = instant.In(from.Location()).Format("20060102")
+				}
+				if label >= firstDay {
+					events = append(events, WidgetValue{Label: label, Value: summary, Time: eventTime})
+				}
 			}
 			inEvent = false
 		case inEvent && strings.HasPrefix(line, "SUMMARY:"):

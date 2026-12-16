@@ -1,6 +1,7 @@
 # Changelog
 
 ## v2.5.0
+- Use the browser clock and time zone for Calendar so today’s events remain visible across UTC midnight.
 - Clone widget sections with their widgets, shortcuts, saved settings and custom icons.
 - Allow all available Stocks columns to be displayed together.
 - Keep stock column headers visible while scrolling and add optional gain/loss colors. Hide Stocks scrollbars.

@@ -1006,7 +1006,10 @@ async function loadWidgetData(widget, target, force = false) {
   widgetCacheGeneration.set(widget.id, generation);
   entry.pending = generation;
   try {
-    const data = await api(`/api/widgets/${encodeURIComponent(widget.id)}/data`);
+    const query = widget.type === "calendar"
+      ? "?" + new URLSearchParams({now: new Date().toISOString(), timezone: Intl.DateTimeFormat().resolvedOptions().timeZone})
+      : "";
+    const data = await api(`/api/widgets/${encodeURIComponent(widget.id)}/data${query}`);
     if (entry !== widgetDataTargets.get(widget.id) || generation !== widgetCacheGeneration.get(widget.id)) return;
     if (!scheduled && !widgetTabFocused()) {
       if (cached) cached.time = 0;
