@@ -374,18 +374,19 @@ test("stocks use a per-card interval and manual refresh restarts the countdown",
   assert.equal(target.textContent, "next");
 });
 
-test("weather requests are limited to hourly intervals even after a failed refresh", async () => {
+test("weather requests are limited to the selected interval even after a failed refresh", async () => {
   const {context, requests, timers, events, advance} = widgetLoadingContext();
   const widget = {id: "weather", type: "weather"};
   const target = Object.assign(new Element(), {isConnected: true});
   context.settings.widget_refresh_interval = "1";
   const initial = context.loadWidgetData(widget, target);
   context.scheduleWidgetRefresh(widget, target);
-  assert.equal(timers.values().next().value.delay, 3600000);
+  assert.equal(timers.values().next().value.delay, 900000);
+  assert.equal(context.widgetRefreshInterval({...widget, options: {refresh_minutes: "7"}}), 420000);
 
   requests[0].reject(new Error("Offline"));
   await initial;
-  advance(3599999);
+  advance(899999);
   events.focus();
   await context.loadWidgetData(widget, target, true);
   assert.equal(requests.length, 1);
@@ -1302,7 +1303,9 @@ test("weather shows an abbreviated weekday and condition icon on the same line",
   const {renderWeatherWidget} = renderers();
   const target = new Element();
   const dates = ["2026-12-13", "2026-12-14", "2026-12-15"];
-  renderWeatherWidget(target, {unit: "°C", days: dates.map(date => ({date, high: 7, low: 2, chance: 0, code: 0}))});
+  renderWeatherWidget(target, {unit: "°C", current: 0, days: dates.map(date => ({date, high: 7, low: 2, chance: 0, code: 0}))});
+  assert.equal(target.children[0].children[0].children[1].textContent, "0°C");
+  assert.equal(target.children[0].children[1].children[1].textContent, "↑7°C ↓2°C");
   const weekday = new Intl.DateTimeFormat(undefined, {weekday: "short", timeZone: "UTC"});
   assert.deepEqual(target.children[0].children.map(day => day.children[0].children[0].textContent),
     dates.map(date => weekday.format(new Date(date))));
@@ -1952,4 +1955,17 @@ test("widget health automatically follows a unique name unless explicitly overri
   assert.equal(run('widget.healthServiceOnly = false; widget.name = "Backup"; readHealth()'), "Stopped");
   assert.equal(run('dockerInventory.push({name:"BACKUP",state:"running"}); readHealth()'), "");
   assert.equal(run('widget.name = "Plex"; settings.docker_enabled = "false"; readHealth()'), "");
+});
+
+test("host widgets show a percentage bar even without selected fields", () => {
+  const {renderWidgetValues} = renderers();
+  for (const [type, usagePercent] of [["cpu", 0], ["memory", 72.5]]) {
+    const target = new Element();
+    target.dataset.widgetType = type;
+    renderWidgetValues(target, {usagePercent});
+    const [bar, label] = target.children[0].children;
+    assert.equal(bar.max, 100);
+    assert.equal(bar.value, usagePercent);
+    assert.equal(label.textContent, `${usagePercent}%`);
+  }
 });

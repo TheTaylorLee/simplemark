@@ -82,6 +82,8 @@ func TestBackupRoundTripRestoresSourceAuthentication(t *testing.T) {
 			{ID: "test", HealthContainer: "service", Type: "customapi", Page: dockerWidgetPage, Options: map[string]string{"api_key": "service-secret"}},
 			{ID: "shortcut", Type: "shortcut", Name: "Example", Href: "https://example.com", Options: map[string]string{"alignment": "right"}},
 			{ID: "stocks", Type: "stocks", HealthServiceOnly: true, Name: "Stocks", Width: 4, Height: 1, Fields: stockFields, Options: map[string]string{"symbol": "MSFT,AAPL", "api_key": "stock-secret", "refresh_minutes": "45", "color_percent": "true"}},
+			{ID: "weather", Type: "weather", Options: map[string]string{"refresh_minutes": "12", "latitude": "0", "longitude": "0"}},
+			{ID: "cpu", Type: "cpu", Fields: []WidgetField{{Label: "Free", Path: "free"}}},
 		})
 	}); err != nil {
 		t.Fatal(err)
@@ -194,7 +196,7 @@ func TestBackupRoundTripRestoresSourceAuthentication(t *testing.T) {
 	}
 	loginTestCredentials(t, "source-login", "source-password")
 	widgets, err := widgetConfigs(appStore.Snapshot())
-	if err != nil || len(widgets) != 3 || !widgets[2].HealthServiceOnly || widgets[0].HealthContainer != "service" || widgets[0].Options["api_key"] != "service-secret" {
+	if err != nil || len(widgets) != 5 || widgets[3].Options["refresh_minutes"] != "12" || len(widgets[4].Fields) != 1 || widgets[4].Fields[0].Path != "free" || !widgets[2].HealthServiceOnly || widgets[0].HealthContainer != "service" || widgets[0].Options["api_key"] != "service-secret" {
 		t.Fatalf("restored credentials could not be decrypted: %v", err)
 	}
 	if err := validateWidgetConfig(widgets[2]); err != nil {

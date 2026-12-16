@@ -18,6 +18,8 @@ Simplemark organizes bookmarks and folders in a searchable tree served in a simp
 - A vertically adjustable Home bookmarks panel, positionable above or below the middle widget area.
 - A browser extension for merging or replacing bookmarks.
 - Customizable service widgets with drag-and-drop layouts, resizable cards, themed styling, and multiple dashboard pages.
+- Weather shows the current temperature today and highs and lows for optional future days. Edit each widget to set its refresh interval from 1 to 1440 minutes. The default is 15 minutes.
+- Host CPU and Host Memory show utilization from 0 to 100% using the Linux system visible through `/proc/stat` and `/proc/meminfo`. On Docker Desktop this may be the Linux VM. No extra mounts or privileges are required. Optional Total, Used and Free fields show logical core equivalents or memory sizes. Free memory includes reclaimable memory.
 - Widget shortcuts (bookmarks) that can be added to widget areas for quick access to frequently used services.
 - Collapsible widget sections that can contain widgets and shortcuts.
 - Right-click a section header and choose **Clone section**. Rename the copy or select a destination page before saving. Its widgets, shortcuts, credentials and icons can be changed independently.

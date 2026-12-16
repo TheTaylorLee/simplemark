@@ -93,7 +93,7 @@ func syncWidgetIconsWithFallbackFrom(ctx context.Context, cacheDir, primaryTreeU
 func widgetIconDefinitions() []WidgetDefinition {
 	definitions := make([]WidgetDefinition, 0, len(widgetTypeNames))
 	for _, entry := range widgetTypeNames {
-		if entry.Type == "disk-space" || entry.Type == "stocks" {
+		if entry.Type == "disk-space" || entry.Type == "stocks" || entry.Type == "cpu" || entry.Type == "memory" {
 			continue
 		}
 		if definition, exists := widgetDefinitionByType[entry.Type]; exists {
@@ -333,6 +333,9 @@ func downloadWidgetIcon(ctx context.Context, cacheDir, rawBaseURL string, client
 }
 
 func readCachedWidgetIcon(widgetType, style string) ([]byte, bool, error) {
+	if widgetType == "cpu" || widgetType == "memory" {
+		return usageWidgetIcon(widgetType, style), false, nil
+	}
 	if widgetType == "stocks" {
 		return stocksWidgetIcon(style), false, nil
 	}
@@ -673,4 +676,20 @@ func cloneWidgetIcon(filename string) (string, error) {
 		return "", errors.New("could not copy custom icon")
 	}
 	return name, nil
+}
+
+func usageWidgetIcon(kind, style string) []byte {
+	color := "#38bdf8"
+	shape := `<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6" rx="1"/><path d="M8 2v3m4-3v3m4-3v3M8 19v3m4-3v3m4-3v3M2 8h3m-3 4h3m-3 4h3M19 8h3m-3 4h3m-3 4h3"/>`
+	if kind == "memory" {
+		color = "#34d399"
+		shape = `<rect x="1.5" y="6" width="21" height="11" rx="2"/><path d="M5 10v3m3.5-3v3m3.5-3v3m3.5-3v3m3.5-3v3M5 17v2m3-2v2m3-2v2m5-2v2m3-2v2"/>`
+	}
+	switch style {
+	case "light":
+		color = "#fff"
+	case "dark":
+		color = "#111827"
+	}
+	return []byte(fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="%s" stroke-width="1.7" stroke-linecap="round">%s</svg>`, color, shape))
 }

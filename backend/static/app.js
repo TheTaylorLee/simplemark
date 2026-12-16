@@ -656,7 +656,7 @@ function renderWidget(widget, searchResult = false) {
     icon.textContent = widget.name.trim().slice(0, 1).toUpperCase();
     const serviceIcon = document.createElement("img");
     serviceIcon.alt = "";
-    const iconURL = `/api/widgets/${encodeURIComponent(widget.id)}/icon?style=${encodeURIComponent(settings.widget_icon_style || "colored")}&v=${encodeURIComponent(widget.customIcon || (["disk-space", "stocks"].includes(widget.type) ? widget.type : "global"))}`;
+    const iconURL = `/api/widgets/${encodeURIComponent(widget.id)}/icon?style=${encodeURIComponent(settings.widget_icon_style || "colored")}&v=${encodeURIComponent(widget.customIcon || (["disk-space", "cpu", "memory", "stocks"].includes(widget.type) ? widget.type : "global"))}`;
     serviceIcon.src = iconURL;
     serviceIcon.onload = () => {
       if (icon.isConnected) icon.replaceChildren(serviceIcon);
@@ -891,7 +891,7 @@ const widgetDataTargets = new Map();
 const widgetRefreshTimers = new Map();
 const widgetFocusRefreshes = new Set();
 const widgetRequestTimes = new Map();
-const WEATHER_REFRESH_INTERVAL = 60 * 60 * 1000;
+
 function widgetCacheKey(widget) {
   return JSON.stringify({
     id: widget.id,
@@ -920,10 +920,10 @@ function invalidateWidgetCache(widget) {
   }
 }
 function widgetRefreshInterval(widget) {
-  if (widget?.type === "weather") return WEATHER_REFRESH_INTERVAL;
-  if (widget?.type === "stocks") {
+  if (widget?.type === "weather" || widget?.type === "stocks") {
+    const fallback = widget.type === "weather" ? 15 : 30;
     const minutes = Number(widget.options?.refresh_minutes);
-    return (Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440 ? minutes : 30) * 60000;
+    return (Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440 ? minutes : fallback) * 60000;
   }
   const seconds = Number(settings.widget_refresh_interval ?? "10");
   if (!Number.isInteger(seconds) || seconds < 1 || seconds > 3600) {
@@ -1302,13 +1302,14 @@ function renderWidgetValues(target, data) {
     }
     target.appendChild(value);
   }
-  if (target.dataset.widgetType === "disk-space" && Number.isFinite(data.diskUsedPercent)) {
+  const usage = data.usagePercent ?? data.diskUsedPercent;
+  if (Number.isFinite(usage)) {
     const row = document.createElement("div");
     row.className = "disk-space-usage";
     const bar = document.createElement("progress");
     bar.max = 100;
-    bar.value = data.diskUsedPercent;
-    bar.setAttribute("aria-label", "Disk space used");
+    bar.value = usage;
+    bar.setAttribute("aria-label", data.usagePercent == null ? "Disk space used" : "Utilization");
     const percentage = document.createElement("span");
     percentage.textContent = `${Math.round(bar.value * 10) / 10}%`;
     percentage.setAttribute("aria-hidden", "true");
@@ -1389,7 +1390,7 @@ function renderWeatherWidget(target, forecast, scrollTop = 0) {
   const summary = document.createElement("div");
   summary.className = "weather-summary";
   const weekday = new Intl.DateTimeFormat(undefined, {weekday: "short", timeZone: "UTC"});
-  for (const day of forecast.days) {
+  for (const [index, day] of forecast.days.entries()) {
     const condition = weatherCondition(day.code);
     const card = document.createElement("div");
     card.className = "weather-day";
@@ -1401,9 +1402,9 @@ function renderWeatherWidget(target, forecast, scrollTop = 0) {
     symbol.setAttribute("aria-label", condition[1]);
     symbol.title = condition[1];
     dayHeading.append(dayLabel, symbol);
-    const highLow = text(`↑${temperature(day.high)} ↓${temperature(day.low)}`, "weather-temperatures");
-    highLow.setAttribute("aria-label", `High ${temperature(day.high)}, low ${temperature(day.low)}`);
-    card.append(dayHeading, highLow, chance(day.chance));
+    const temperatures = text(index === 0 ? temperature(forecast.current) : `↑${temperature(day.high)} ↓${temperature(day.low)}`, "weather-temperatures");
+    temperatures.setAttribute("aria-label", index === 0 ? `Current temperature ${temperature(forecast.current)}` : `High ${temperature(day.high)}, low ${temperature(day.low)}`);
+    card.append(dayHeading, temperatures, chance(day.chance));
     summary.appendChild(card);
   }
   target.classList.toggle("weather-has-hours", Boolean(forecast.hours?.length));

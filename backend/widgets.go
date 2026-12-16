@@ -91,6 +91,7 @@ type WidgetConfig struct {
 type WidgetData struct {
 	Health          string           `json:"health,omitempty"`
 	Stocks          *stockTable      `json:"stocks,omitempty"`
+	UsagePercent    *float64         `json:"usagePercent,omitempty"`
 	DiskUsedPercent *float64         `json:"diskUsedPercent,omitempty"`
 	Weather         *weatherForecast `json:"weather,omitempty"`
 	Fields          []WidgetValue    `json:"fields"`
@@ -143,6 +144,7 @@ var widgetTypeNames = []widgetTypeName{
 	{"authentik", "Authentik", "Security"}, {"autobrr", "Autobrr", "Media"}, {"azuredevops", "Azure DevOps", "Development"},
 	{"backrest", "Backrest", "System"}, {"bazarr", "Bazarr", "Media"}, {"booklore", "Booklore", "Media"},
 	{"bookorbit", "BookOrbit", "Media"}, {"caddy", "Caddy", "Network"},
+	{"cpu", "Host CPU", "System"}, {"memory", "Host Memory", "System"},
 	{"disk-space", "Disk Space", "System"}, {"calendar", "Calendar", "General"}, {"weather", "Weather", "General"}, {"calibre-web", "Calibre-Web", "Media"}, {"changedetectionio", "ChangeDetection.io", "System"},
 	{"channelsdvrserver", "Channels DVR Server", "Media"}, {"cloudflared", "Cloudflared", "Network"},
 	{"coin-market-cap", "Coin Market Cap", "Finance"}, {"crowdsec", "CrowdSec", "Security"}, {"customapi", "Custom API", "General"},
@@ -539,7 +541,7 @@ var basicAuthWidgetTypes = map[string]bool{
 
 var unauthenticatedWidgetTypes = map[string]bool{
 	"calendar": true, "feed": true, "gamedig": true, "iframe": true,
-	"disk-space": true, "mjpeg": true, "stocks": true, "weather": true,
+	"cpu": true, "memory": true, "disk-space": true, "mjpeg": true, "stocks": true, "weather": true,
 }
 
 func widgetUsesBasicAuth(widgetType string) bool {
@@ -1362,7 +1364,7 @@ func widgetSourceOptionName(widgetType string) string {
 		return "src"
 	case "mjpeg":
 		return "stream"
-	case "azuredevops", "cloudflared", "coin-market-cap", "disk-space", "jdownloader", "nextdns", "shortcut", "stocks", "tailscale", "weather":
+	case "azuredevops", "cloudflared", "coin-market-cap", "disk-space", "cpu", "memory", "jdownloader", "nextdns", "shortcut", "stocks", "tailscale", "weather":
 		return ""
 	default:
 		return "endpoint"
@@ -1667,13 +1669,13 @@ func validateWidgetConfig(widget WidgetConfig) error {
 			}
 		}
 	}
-	diskFieldPaths := make(map[string]bool)
+	usageFieldPaths := make(map[string]bool)
 	for _, field := range widget.Fields {
-		if widget.Type == "disk-space" {
-			if !containsString([]string{"used", "free", "total"}, field.Path) || diskFieldPaths[field.Path] {
-				return errors.New("Disk Space fields must contain unique Used, Free, or Total entries")
+		if containsString([]string{"disk-space", "cpu", "memory"}, widget.Type) {
+			if !containsString([]string{"used", "free", "total"}, field.Path) || usageFieldPaths[field.Path] {
+				return errors.New("Usage fields must contain unique Used, Free, or Total entries")
 			}
-			diskFieldPaths[field.Path] = true
+			usageFieldPaths[field.Path] = true
 		}
 		if strings.TrimSpace(field.Label) == "" || len(field.Label) > 60 || strings.TrimSpace(field.Path) == "" || len(field.Path) > 200 {
 			return errors.New("Each widget field needs a label and a JSON path")

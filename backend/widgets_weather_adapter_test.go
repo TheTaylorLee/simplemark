@@ -25,12 +25,12 @@ func TestWeatherForecast(t *testing.T) {
 				if query.Get("latitude") != "43.65" || query.Get("longitude") != "-79.38" ||
 					query.Get("timezone") != "auto" || query.Get("temperature_unit") != tc.apiUnit ||
 					query.Get("forecast_days") != strconv.Itoa(tc.days) ||
-					query.Get("daily") != "temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code" ||
+					query.Get("current") != "temperature_2m" || query.Get("daily") != "temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code" ||
 					(query.Get("hourly") != "") != tc.hourly {
 					t.Errorf("unexpected forecast query: %s", query.Encode())
 				}
 				w.Write([]byte(`{
-					"daily": {"time":["2026-12-13","2026-12-14","2026-12-15"],
+					"current":{"temperature_2m":0}, "daily": {"time":["2026-12-13","2026-12-14","2026-12-15"],
 						"temperature_2m_max":[12,8,6],"temperature_2m_min":[-2,0,1],
 						"precipitation_probability_max":[0,20,null],"weather_code":[0,3,75]},
 					"hourly": {"time":["2026-12-13T00:00","2026-12-14T00:00"],
@@ -53,7 +53,7 @@ func TestWeatherForecast(t *testing.T) {
 				t.Fatal(err)
 			}
 			forecast := data.Weather
-			if forecast.Unit != tc.unit || len(forecast.Days) != tc.days {
+			if forecast.Current == nil || *forecast.Current != 0 || forecast.Unit != tc.unit || len(forecast.Days) != tc.days {
 				t.Fatalf("unexpected forecast: %+v", forecast)
 			}
 			today := forecast.Days[0]
@@ -81,5 +81,14 @@ func TestWeatherRejectsInvalidCoordinates(t *testing.T) {
 	widget.Options["longitude"] = "-181"
 	if err := validateWidgetConfig(widget); err == nil {
 		t.Fatal("accepted out-of-range longitude")
+	}
+}
+
+func TestWeatherInterval(t *testing.T) {
+	for _, value := range []string{"0", "1.5", "1441"} {
+		w := WidgetConfig{Type: "weather", Name: "Weather", Width: 4, Height: 1, Options: map[string]string{"latitude": "0", "longitude": "0", "refresh_minutes": value}}
+		if err := validateWidgetConfig(w); err == nil {
+			t.Errorf("accepted interval %s", value)
+		}
 	}
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.7.0
+- Show the current temperature for today and let each Weather widget refresh every 15 minutes by default or at a custom interval.
+- Add Host CPU and Host Memory widgets with themed icons, percentage bars and optional Total, Used and Free fields.
+
 ## v2.6.0
 - Add optional widget health text and an unhealthy-only view with automatic Docker name matching, manual overrides and service-reported status.
 - Show optional running counts, stack and Docker page totals with CPU normalized to 100% of the host and subtle container usage highlights above 50%.
