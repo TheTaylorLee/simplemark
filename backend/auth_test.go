@@ -582,6 +582,9 @@ func TestApplicationAssetsRefreshPerSignIn(t *testing.T) {
 			t.Fatalf("unsafe page response for %s", name)
 		}
 		version := fmt.Sprintf("?v=%d", authSessions.assetVersion(r))
+		if name == "index.html" && !strings.Contains(body, "/static/default-icon.svg"+version) {
+			t.Fatal("default icon must refresh on sign-in")
+		}
 		if !strings.Contains(body, ".js"+version) || !strings.Contains(body, ".css"+version) || strings.Count(body, "/static/") != strings.Count(body, version) {
 			t.Fatalf("missing asset version for %s", name)
 		}

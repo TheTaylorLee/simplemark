@@ -1,5 +1,8 @@
 # Changelog
 
+## v2.6.0
+- Remove the dark background from the default Simplemark icon. Existing installations using the default pick up the transparent SVG on sign-in.
+
 ## v2.5.0
 - Refresh dashboard and database scripts and styles on each sign-in.
 - Use the browser clock and time zone for Calendar so today’s events remain visible across UTC midnight.
