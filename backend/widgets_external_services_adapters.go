@@ -9,6 +9,7 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"strings"
+	"sync"
 )
 
 func init() {
@@ -99,7 +100,9 @@ func init() {
 		Name:     "Stocks",
 		Category: "Finance",
 		Options: []WidgetOption{
-			{Name: "symbol", Label: "Stock symbol", Type: "text", Required: true},
+			{Name: "symbol", Label: "Stock symbol", Type: "text", Default: "NASDAQ", Required: true},
+			{Name: "color_percent", Label: "Show percentage gains in green and losses in red", Type: "checkbox"},
+			{Name: "refresh_minutes", Label: "Refresh interval (minutes)", Type: "number", Default: "30", Min: 1, Max: 1440, Step: 1, Tooltip: "Enter 1 to 1440 minutes. Leave blank for 30 minutes."},
 			{Name: "api_key", Label: "Finnhub API key", Type: "password", Required: true, Secret: true},
 		},
 		DefaultFields: []WidgetField{
@@ -108,7 +111,7 @@ func init() {
 			{Label: "Change percent", Path: "changePercent"},
 			{Label: "US market", Path: "market"},
 		},
-		FieldHelp: "Shows the current price, daily change, and US market status for one symbol. Add additional widget cards for more symbols.",
+		FieldHelp: "NASDAQ represents the Nasdaq Composite (^IXIC). Change percent shows today's change.",
 	}, fetchStocksWidgetData)
 }
 
@@ -390,19 +393,113 @@ func fetchStocksWidgetData(ctx context.Context, widget WidgetConfig) (WidgetData
 	return fetchStocksWidgetDataAtRoot(ctx, widget, root)
 }
 
-func fetchStocksWidgetDataAtRoot(ctx context.Context, widget WidgetConfig, root *url.URL) (WidgetData, error) {
-	symbol := strings.TrimSpace(widget.Options["symbol"])
-	apiKey := strings.TrimSpace(widget.Options["api_key"])
-	if symbol == "" || apiKey == "" {
-		return WidgetData{}, errors.New("Stocks symbol and Finnhub API key are required")
+func finnhubSymbol(symbol string) string {
+	if symbol == "NASDAQ" {
+		return "^IXIC"
 	}
+	return symbol
+}
+
+func stockSymbols(raw string) ([]string, error) {
+	symbols := strings.Split(raw, ",")
+	if len(symbols) > 20 {
+		return nil, errors.New("Stocks supports up to 20 symbols")
+	}
+	seen := make(map[string]bool)
+	for i, value := range symbols {
+		symbol := strings.ToUpper(strings.TrimSpace(value))
+		if symbol == "" || seen[finnhubSymbol(symbol)] {
+			return nil, errors.New("Enter a different stock symbol in each row")
+		}
+		symbols[i] = symbol
+		seen[finnhubSymbol(symbol)] = true
+	}
+	return symbols, nil
+}
+
+type stockTable struct {
+	Headers      []string   `json:"headers"`
+	Rows         [][]string `json:"rows"`
+	ColorPercent bool       `json:"colorPercent"`
+}
+
+// Older saved cards can include historical columns that are no longer available.
+func stockFields(saved []WidgetField) []WidgetField {
+	defaults := widgetDefinitionByType["stocks"].DefaultFields
+	var fields []WidgetField
+	for _, field := range saved {
+		for _, supported := range defaults {
+			if field.Path == supported.Path {
+				fields = append(fields, field)
+				break
+			}
+		}
+	}
+	if len(fields) == 0 {
+		return defaults
+	}
+	return fields
+}
+
+func fetchStocksWidgetDataAtRoot(ctx context.Context, widget WidgetConfig, root *url.URL) (WidgetData, error) {
+	symbols, err := stockSymbols(widget.Options["symbol"])
+	if err != nil {
+		return WidgetData{}, err
+	}
+	apiKey := strings.TrimSpace(widget.Options["api_key"])
+	if apiKey == "" {
+		return WidgetData{}, errors.New("Finnhub API key is required")
+	}
+	fields := stockFields(widget.Fields)
+	market := "Unavailable"
+	for _, field := range fields {
+		if field.Path == "market" {
+			market = stockMarketStatus(ctx, widget, root, apiKey)
+			break
+		}
+	}
+	table := stockTable{Headers: []string{"Symbol"}, Rows: make([][]string, len(symbols)), ColorPercent: widget.Options["color_percent"] == "true"}
+	for _, field := range fields {
+		table.Headers = append(table.Headers, field.Label)
+	}
+	var wg sync.WaitGroup
+	slots := make(chan struct{}, 4)
+	for i, symbol := range symbols {
+		slots <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-slots }()
+			values, quoteErr := stockQuote(ctx, widget, root, apiKey, finnhubSymbol(symbol))
+			if quoteErr != nil {
+				values = map[string]string{"price": "Unavailable"}
+			}
+			row := []string{symbol}
+			for _, field := range fields {
+				value := values[field.Path]
+				if field.Path == "market" {
+					value = market
+				}
+				if value == "" {
+					value = "—"
+				}
+				row = append(row, value)
+			}
+			table.Rows[i] = row
+		}()
+	}
+	wg.Wait()
+	return WidgetData{Stocks: &table}, nil
+}
+
+func stockQuote(ctx context.Context, widget WidgetConfig, root *url.URL, apiKey, symbol string) (map[string]string, error) {
 	quoteURL, err := widgetMiscURL(root, "/api/v1/quote")
 	if err != nil {
-		return WidgetData{}, errors.New("Finnhub API endpoint is invalid")
+		return nil, errors.New("Finnhub API endpoint is invalid")
 	}
 	parsedQuoteURL, err := url.Parse(quoteURL)
 	if err != nil {
-		return WidgetData{}, errors.New("Finnhub API endpoint is invalid")
+		return nil, errors.New("Finnhub API endpoint is invalid")
 	}
 	quoteQuery := parsedQuoteURL.Query()
 	quoteQuery.Set("symbol", symbol)
@@ -410,7 +507,7 @@ func fetchStocksWidgetDataAtRoot(ctx context.Context, widget WidgetConfig, root 
 	parsedQuoteURL.RawQuery = quoteQuery.Encode()
 	quoteBody, err := widgetMiscRequest(ctx, widget, http.MethodGet, parsedQuoteURL.String(), nil, nil)
 	if err != nil {
-		return WidgetData{}, err
+		return nil, err
 	}
 	var quote struct {
 		Current float64 `json:"c"`
@@ -418,18 +515,27 @@ func fetchStocksWidgetDataAtRoot(ctx context.Context, widget WidgetConfig, root 
 		Percent float64 `json:"dp"`
 	}
 	if err := decodeWidgetAdapterJSON(quoteBody, &quote); err != nil {
-		return WidgetData{}, errors.New("Finnhub quote response must be valid JSON")
+		return nil, errors.New("Finnhub quote response must be valid JSON")
 	}
 	if quote.Current == 0 && quote.Change == 0 && quote.Percent == 0 {
-		return WidgetData{}, errors.New("Finnhub quote response did not contain stock data")
+		return nil, errors.New("Finnhub quote response did not contain stock data")
 	}
+	values := map[string]string{
+		"price":         fmt.Sprintf("$%.2f", quote.Current),
+		"change":        fmt.Sprintf("%+.2f", quote.Change),
+		"changePercent": fmt.Sprintf("%+.2f%%", quote.Percent),
+	}
+	return values, nil
+}
+
+func stockMarketStatus(ctx context.Context, widget WidgetConfig, root *url.URL, apiKey string) string {
 	marketURL, err := widgetMiscURL(root, "/api/v1/stock/market-status")
 	if err != nil {
-		return WidgetData{}, errors.New("Finnhub API endpoint is invalid")
+		return "Unavailable"
 	}
 	parsedMarketURL, err := url.Parse(marketURL)
 	if err != nil {
-		return WidgetData{}, errors.New("Finnhub API endpoint is invalid")
+		return "Unavailable"
 	}
 	marketQuery := parsedMarketURL.Query()
 	marketQuery.Set("exchange", "US")
@@ -437,23 +543,17 @@ func fetchStocksWidgetDataAtRoot(ctx context.Context, widget WidgetConfig, root 
 	parsedMarketURL.RawQuery = marketQuery.Encode()
 	marketBody, err := widgetMiscRequest(ctx, widget, http.MethodGet, parsedMarketURL.String(), nil, nil)
 	if err != nil {
-		return WidgetData{}, err
+		return "Unavailable"
 	}
 	var market struct {
 		IsOpen bool `json:"isOpen"`
 	}
 	if err := decodeWidgetAdapterJSON(marketBody, &market); err != nil {
-		return WidgetData{}, errors.New("Finnhub market status response must be valid JSON")
+		return "Unavailable"
 	}
 	marketStatus := "Closed"
 	if market.IsOpen {
 		marketStatus = "Open"
 	}
-	rootData := map[string]any{
-		"price":         fmt.Sprintf("$%.2f", quote.Current),
-		"change":        fmt.Sprintf("%+.2f", quote.Change),
-		"changePercent": fmt.Sprintf("%+.2f%%", quote.Percent),
-		"market":        marketStatus,
-	}
-	return widgetDataFromRoot(rootData, widget.Fields, nil), nil
+	return marketStatus
 }

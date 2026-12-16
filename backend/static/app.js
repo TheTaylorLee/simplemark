@@ -8,7 +8,7 @@ let editingNodeId = null;
 let editingKind = "bookmark";
 let editingWidgetId = null;
 let editingWidgetType = "";
-let cloningShortcut = null;
+let cloningWidget = null;
 let activeWidgetPage = 0;
 const DOCKER_WIDGET_PAGE = 5;
 let pendingWidgetPage = 0;
@@ -654,7 +654,7 @@ function renderWidget(widget, searchResult = false) {
     icon.textContent = widget.name.trim().slice(0, 1).toUpperCase();
     const serviceIcon = document.createElement("img");
     serviceIcon.alt = "";
-    const iconURL = `/api/widgets/${encodeURIComponent(widget.id)}/icon?style=${encodeURIComponent(settings.widget_icon_style || "colored")}&v=${encodeURIComponent(widget.customIcon || (widget.type === "disk-space" ? "disk-space" : "global"))}`;
+    const iconURL = `/api/widgets/${encodeURIComponent(widget.id)}/icon?style=${encodeURIComponent(settings.widget_icon_style || "colored")}&v=${encodeURIComponent(widget.customIcon || (["disk-space", "stocks"].includes(widget.type) ? widget.type : "global"))}`;
     serviceIcon.src = iconURL;
     serviceIcon.onload = () => {
       if (icon.isConnected) icon.replaceChildren(serviceIcon);
@@ -676,6 +676,24 @@ function renderWidget(widget, searchResult = false) {
     }
     title.title = widget.name;
     header.append(icon, title);
+    if (widget.type === "stocks") {
+      const refresh = document.createElement("button");
+      refresh.type = "button";
+      refresh.className = "stock-refresh";
+      refresh.textContent = "↻";
+      refresh.title = "Refresh stock prices";
+      refresh.setAttribute("aria-label", refresh.title);
+      refresh.onclick = async event => {
+        event.stopPropagation();
+        refresh.disabled = true;
+        try {
+          await loadWidgetData(widget, data, true);
+        } finally {
+          refresh.disabled = false;
+        }
+      };
+      header.appendChild(refresh);
+    }
     card.appendChild(header);
   }
 
@@ -701,9 +719,9 @@ function enableWidgetEditing(card, widget, shortcut) {
     showWidgetContextMenu(event, [
       ...(widget.type === "disk-space" ? [] : [copyLinkAction(widget.href)]),
       {label: shortcut ? "Edit shortcut" : "Edit widget", run: () => openWidgetDialog(widget.type, widget)},
-      ...(shortcut ? [{label: "Clone shortcut", run: () => openWidgetDialog(
+      {label: shortcut ? "Clone shortcut" : "Clone widget", run: () => openWidgetDialog(
         widget.type, {...widget, side: card.parentElement?.dataset.widgetSide || widget.side}, widget.page, true,
-      )}] : []),
+      )},
       ...(widget.width > 1 ? [{label: "Make narrower", run: () => resizeWidget(widget, widget.width - 1, widget.height)}] : []),
       ...(widget.width < (shortcut ? 8 : 4) ? [{label: "Make wider", run: () => resizeWidget(widget, widget.width + 1, widget.height)}] : []),
       ...(widget.height > 1 ? [{label: "Make shorter", run: () => resizeWidget(widget, widget.width, widget.height - 1)}] : []),
@@ -863,7 +881,7 @@ const widgetCacheGeneration = new Map();
 const widgetDataTargets = new Map();
 const widgetRefreshTimers = new Map();
 const widgetFocusRefreshes = new Set();
-const weatherRequestTimes = new Map();
+const widgetRequestTimes = new Map();
 const WEATHER_REFRESH_INTERVAL = 60 * 60 * 1000;
 function widgetCacheKey(widget) {
   return JSON.stringify({
@@ -878,7 +896,7 @@ function invalidateWidgetCache(widget) {
   if (!widget) return;
   if (widget.id) {
     widgetDataCache.delete(widgetCacheKey(widget));
-    weatherRequestTimes.delete(widgetCacheKey(widget));
+    widgetRequestTimes.delete(widgetCacheKey(widget));
     widgetDataTargets.delete(widget.id);
     widgetCacheGeneration.set(widget.id, (widgetCacheGeneration.get(widget.id) || 0) + 1);
     const timer = widgetRefreshTimers.get(widget.id);
@@ -894,6 +912,10 @@ function invalidateWidgetCache(widget) {
 }
 function widgetRefreshInterval(widget) {
   if (widget?.type === "weather") return WEATHER_REFRESH_INTERVAL;
+  if (widget?.type === "stocks") {
+    const minutes = Number(widget.options?.refresh_minutes);
+    return (Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440 ? minutes : 30) * 60000;
+  }
   const seconds = Number(settings.widget_refresh_interval ?? "10");
   if (!Number.isInteger(seconds) || seconds < 1 || seconds > 3600) {
     console.error("Invalid widget refresh interval; using 10 seconds.");
@@ -931,9 +953,9 @@ function scheduleWidgetRefresh(widget, target) {
       widgetRefreshTimers.delete(widget.id);
       return;
     }
-    if (widgetTabFocused()) await loadWidgetData(timer.widget, timer.target, true);
+    if (widgetTabFocused()) await loadWidgetData(timer.widget, timer.target, timer.widget.type !== "stocks");
     if (widgetRefreshTimers.get(widget.id) === timer) {
-      const lastRequest = timer.widget.type === "weather" && weatherRequestTimes.get(widgetCacheKey(timer.widget));
+      const lastRequest = widgetRequestTimes.get(widgetCacheKey(timer.widget));
       const delay = lastRequest && widgetTabFocused()
         ? Math.max(1000, timer.interval - (Date.now() - lastRequest)) : timer.interval;
       timer.timeout = window.setTimeout(refresh, delay);
@@ -963,18 +985,20 @@ async function loadWidgetData(widget, target, force = false) {
   connectedWidgetTargets(widget.id);
   const added = !entry.targets.has(target);
   entry.targets.add(target);
+  const scheduled = widget.type === "weather" || widget.type === "stocks";
   const cached = widgetDataCache.get(cacheKey);
   if (cached) {
     if (added) renderWidgetValues(target, cached.data);
-    if (widget.type !== "weather" && !force && Date.now() - cached.time < widgetRefreshInterval(widget)) return;
+    if (!scheduled && !force && Date.now() - cached.time < widgetRefreshInterval(widget)) return;
   }
   if (!widgetTabFocused()) return;
   if (entry.pending && !force && (target.dataset?.searchResult || entry.targets.size > 1)) return;
-  const weather = widget.type === "weather";
-  if (weather) {
-    const lastRequest = weatherRequestTimes.get(cacheKey);
-    if (lastRequest !== undefined && Date.now() - lastRequest < WEATHER_REFRESH_INTERVAL) return;
-    weatherRequestTimes.set(cacheKey, Date.now());
+  if (scheduled) {
+    if (entry.pending) return;
+    const manual = widget.type === "stocks" && force;
+    const lastRequest = widgetRequestTimes.get(cacheKey);
+    if (!manual && lastRequest !== undefined && Date.now() - lastRequest < widgetRefreshInterval(widget)) return;
+    widgetRequestTimes.set(cacheKey, Date.now());
   }
   const generation = (widgetCacheGeneration.get(widget.id) || 0) + 1;
   widgetCacheGeneration.set(widget.id, generation);
@@ -982,7 +1006,7 @@ async function loadWidgetData(widget, target, force = false) {
   try {
     const data = await api(`/api/widgets/${encodeURIComponent(widget.id)}/data`);
     if (entry !== widgetDataTargets.get(widget.id) || generation !== widgetCacheGeneration.get(widget.id)) return;
-    if (!weather && !widgetTabFocused()) {
+    if (!scheduled && !widgetTabFocused()) {
       if (cached) cached.time = 0;
       return;
     }
@@ -997,11 +1021,11 @@ async function loadWidgetData(widget, target, force = false) {
     }
   } catch (error) {
     if (entry !== widgetDataTargets.get(widget.id) || generation !== widgetCacheGeneration.get(widget.id)) return;
-    if (!weather && !widgetTabFocused()) {
+    if (!scheduled && !widgetTabFocused()) {
       if (cached) cached.time = 0;
       return;
     }
-    if (weather && !cached) widgetDataCache.set(cacheKey, {time: Date.now(), data: {error: error.message}});
+    if (scheduled && !cached) widgetDataCache.set(cacheKey, {time: Date.now(), data: {error: error.message}});
     for (const element of connectedWidgetTargets(widget.id)) {
       if (!cached || cached.data.error) element.replaceChildren();
       else element.querySelector(".widget-refresh-error")?.remove();
@@ -1050,7 +1074,40 @@ function fitStreamWidgetHeight(card, data) {
   for (let value = 1; value <= 3; value += 1) card.classList.toggle(`widget-height-${value}`, value === rows);
 }
 
+function renderStockTable(target, stocks) {
+  const table = document.createElement("table");
+  table.className = "stock-table";
+  const head = document.createElement("thead");
+  const header = document.createElement("tr");
+  for (const label of stocks.headers) {
+    const cell = document.createElement("th");
+    cell.scope = "col";
+    cell.textContent = label === "Change percent" ? "Day %" : label;
+    header.appendChild(cell);
+  }
+  head.appendChild(header);
+  const body = document.createElement("tbody");
+  for (const values of stocks.rows) {
+    const row = document.createElement("tr");
+    values.forEach((value, index) => {
+      const cell = document.createElement(index ? "td" : "th");
+      if (!index) cell.scope = "row";
+      cell.textContent = value;
+      if (index && stocks.colorPercent && value.endsWith("%")) {
+        const change = Number.parseFloat(value);
+        if (change > 0) cell.className = "stock-gain";
+        if (change < 0) cell.className = "stock-loss";
+      }
+      row.appendChild(cell);
+    });
+    body.appendChild(row);
+  }
+  table.append(head, body);
+  target.appendChild(table);
+}
+
 function renderWidgetValues(target, data) {
+  const stockScroll = data.stocks && [target.scrollTop, target.scrollLeft];
   const weatherScroll = target.dataset.widgetType === "weather" ? target.querySelector(".weather-hours")?.scrollTop : 0;
   target.replaceChildren();
   if (target.dataset.widgetType === "tracearr") fitStreamWidgetHeight(target.closest(".service-widget"), data);
@@ -1061,6 +1118,11 @@ function renderWidgetValues(target, data) {
     message.className = "widget-error";
     message.textContent = data.error;
     target.appendChild(message);
+    return;
+  }
+  if (data.stocks) {
+    renderStockTable(target, data.stocks);
+    [target.scrollTop, target.scrollLeft] = stockScroll;
     return;
   }
   if (target.dataset.widgetType === "calendar") {
@@ -1239,6 +1301,7 @@ function renderWidgetValues(target, data) {
     row.append(bar, percentage);
     target.appendChild(row);
   }
+
   if (!target.childElementCount && !(target.dataset.widgetType === "tracearr" && data.layout === "tracearr-streams")) {
     target.textContent = "No fields configured.";
   }
@@ -2475,8 +2538,8 @@ function addWidgetFormControl(parent, option, value = "") {
       label.appendChild(input);
     }
   }
-  if (option.required && !(option.secret && editingWidgetId)) input.required = true;
-  if (option.secret && editingWidgetId) {
+  if (option.required && !(option.secret && (editingWidgetId || cloningWidget))) input.required = true;
+  if (option.secret && (editingWidgetId || cloningWidget)) {
     input.placeholder = "Leave blank to keep the saved value";
   }
   if (option.tooltip) {
@@ -2547,9 +2610,52 @@ function makeFieldRowSortable(list, row, handle) {
   });
 }
 
+function addStockSymbols(parent, value = "") {
+  const heading = document.createElement("h3");
+  heading.textContent = "Stock symbols (up to 20, drag to reorder)";
+  const list = document.createElement("div");
+  list.className = "widget-field-options";
+  const add = document.createElement("button");
+  add.type = "button";
+  add.className = "secondary-button";
+  add.textContent = "Add stock";
+  const addRow = symbol => {
+    const row = document.createElement("div");
+    row.className = "stock-symbol-row";
+    const handle = createFieldDragHandle();
+    const input = document.createElement("input");
+    input.name = "stock-symbol";
+    input.required = true;
+    input.pattern = "[^,]+";
+    input.placeholder = "NASDAQ";
+    input.setAttribute("aria-label", "Stock symbol");
+    input.value = symbol.trim();
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "secondary-button";
+    remove.textContent = "Remove";
+    remove.onclick = () => {
+      if (list.children.length === 1) {
+        input.value = "";
+        input.focus();
+      } else row.remove();
+      add.disabled = false;
+    };
+    row.append(handle, input, remove);
+    makeFieldRowSortable(list, row, handle);
+    list.appendChild(row);
+    add.disabled = list.children.length >= 20;
+    return input;
+  };
+  for (const symbol of value.split(",")) addRow(symbol);
+  add.onclick = () => addRow("").focus();
+  parent.append(heading, list, add);
+}
+
 function addWidgetFieldOptions(section, definition, widget) {
   const heading = document.createElement("h3");
-  heading.textContent = "Displayed fields (choose up to 4, drag to reorder)";
+  const stocks = definition.type === "stocks";
+  heading.textContent = stocks ? "Displayed columns (drag to reorder)" : "Displayed fields (choose up to 4, drag to reorder)";
   const help = document.createElement("p");
   help.className = "settings-help";
   help.textContent = definition.fieldHelp || "Choose which values appear on this widget.";
@@ -2633,7 +2739,9 @@ function addWidgetFieldOptions(section, definition, widget) {
   for (const field of candidateFields) {
     if (field.label && field.path && !fields.has(field.path)) fields.set(field.path, field);
   }
-  const selectedFields = new Set((widget ? widget.fields || [] : definition.defaultFields || []).slice(0, 4).map(field => field.path));
+  const selection = widget ? widget.fields || [] : definition.defaultFields || [];
+  const savedOrder = (stocks ? selection : selection.slice(0, 4)).map(field => field.path);
+  const selectedFields = new Set(savedOrder);
   if (!fields.size) {
     const empty = document.createElement("p");
     empty.className = "settings-help";
@@ -2641,11 +2749,11 @@ function addWidgetFieldOptions(section, definition, widget) {
     list.appendChild(empty);
   }
   const updateAvailability = () => {
+    if (stocks) return;
     const checkedCount = list.querySelectorAll("input:checked").length;
     for (const input of list.querySelectorAll("input")) input.disabled = !input.checked && checkedCount >= 4;
   };
   // Selected fields come first, in their saved order, so the list mirrors the widget.
-  const savedOrder = (widget ? widget.fields || [] : definition.defaultFields || []).slice(0, 4).map(field => field.path);
   const orderedFields = [
     ...savedOrder.filter(path => fields.has(path)).map(path => fields.get(path)),
     ...[...fields.values()].filter(field => !savedOrder.includes(field.path)),
@@ -2683,10 +2791,10 @@ function openWidgetDialog(type, widget = null, page = pendingWidgetPage, clone =
     alert("That widget type is not available.");
     return;
   }
-  cloningShortcut = clone ? widget : null;
+  cloningWidget = clone ? widget : null;
   editingWidgetId = clone ? null : widget?.id || null;
   editingWidgetType = type;
-  $("#widget-dialog-title").textContent = clone ? "Clone shortcut" : widget ? `Edit ${widget.name}` : `Add ${definition.name}`;
+  $("#widget-dialog-title").textContent = clone ? (type === "shortcut" ? "Clone shortcut" : "Clone widget") : widget ? `Edit ${widget.name}` : `Add ${definition.name}`;
   $("#widget-form button[type='submit']").textContent = type === "shortcut" ? "Save shortcut" : "Save widget";
   const formFields = $("#widget-form-fields");
   formFields.replaceChildren();
@@ -2808,7 +2916,8 @@ function openWidgetDialog(type, widget = null, page = pendingWidgetPage, clone =
 
   const options = widget?.options || {};
   for (const option of definition.options) {
-    addWidgetFormControl(formFields, option, options[option.name]);
+    if (type === "stocks" && option.name === "symbol") addStockSymbols(formFields, options.symbol ?? option.default);
+    else addWidgetFormControl(formFields, option, options[option.name]);
   }
   if (type === "customapi") {
     const updateDisplayOptions = () => {
@@ -3048,7 +3157,7 @@ $("#widget-form").onsubmit = async event => {
     alert(fieldOptionsError);
     return;
   }
-  if (fields.length > 4) {
+  if (type !== "stocks" && fields.length > 4) {
     alert("Select no more than four displayed fields.");
     return;
   }
@@ -3059,8 +3168,11 @@ $("#widget-form").onsubmit = async event => {
       ? String(control?.checked ?? option.default === "true")
       : String(control?.value ?? "").trim();
   }
+  if (type === "stocks") {
+    options.symbol = [...form.querySelectorAll("[name='stock-symbol']")].map(input => input.value.trim().toUpperCase()).join(",");
+  }
   const page = Number(read("widget-page"));
-  const original = existing || cloningShortcut;
+  const original = existing || cloningWidget;
   let side = original?.side || "";
   if (page === 0 && !(original?.page === page && original.sectionId)) side = side || pendingWidgetSide || "left";
   if (page === DOCKER_WIDGET_PAGE && original?.page !== page) {
@@ -3084,8 +3196,8 @@ $("#widget-form").onsubmit = async event => {
   let clonedIcon = null;
   let saved;
   try {
-    if (cloningShortcut?.customIcon && !customIconFile && !removeCustomIcon) {
-      const response = await apiResponse(`/api/widgets/${encodeURIComponent(cloningShortcut.id)}/icon`);
+    if (cloningWidget?.customIcon && !customIconFile && !removeCustomIcon) {
+      const response = await apiResponse(`/api/widgets/${encodeURIComponent(cloningWidget.id)}/icon`);
       clonedIcon = await response.blob();
     }
     if (editingWidgetId) {
@@ -3095,7 +3207,8 @@ $("#widget-form").onsubmit = async event => {
         method: "PUT", headers: {"Content-Type":"application/json"}, body: JSON.stringify(widget),
       });
     } else {
-      saved = await api("/api/widgets", {
+      const query = cloningWidget ? `?cloneFrom=${encodeURIComponent(cloningWidget.id)}` : "";
+      saved = await api("/api/widgets" + query, {
         method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(widget),
       });
       invalidateWidgetCache(saved);
@@ -3122,7 +3235,7 @@ $("#widget-form").onsubmit = async event => {
   $("#widget-dialog").close();
   editingWidgetId = null;
   editingWidgetType = "";
-  cloningShortcut = null;
+  cloningWidget = null;
   pendingWidgetPage = Number(widget.page);
   pendingWidgetSide = widget.side || "";
   try {

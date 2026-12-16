@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -58,6 +59,8 @@ func postBackup(t *testing.T, data []byte) *httptest.ResponseRecorder {
 func TestBackupRoundTripRestoresSourceAuthentication(t *testing.T) {
 	backupTestStore(t)
 	setupCredentials(t, "source-login", "source-password")
+	definition := widgetDefinitionByType["stocks"]
+	stockFields := []WidgetField{definition.DefaultFields[2], definition.DefaultFields[0]}
 	if err := appStore.Update(func(state *AppState) error {
 		state.Nodes[1] = Node{ID: 1, Kind: "bookmark", Name: "Source", URL: "https://example.com", Favicon: "/favicons/source.png"}
 		state.NextID = 2
@@ -76,6 +79,7 @@ func TestBackupRoundTripRestoresSourceAuthentication(t *testing.T) {
 		return saveWidgetConfigs(state, []WidgetConfig{
 			{ID: "test", Type: "customapi", Page: dockerWidgetPage, Options: map[string]string{"api_key": "service-secret"}},
 			{ID: "shortcut", Type: "shortcut", Name: "Example", Href: "https://example.com", Options: map[string]string{"alignment": "right"}},
+			{ID: "stocks", Type: "stocks", Name: "Stocks", Width: 4, Height: 1, Fields: stockFields, Options: map[string]string{"symbol": "MSFT,AAPL", "api_key": "stock-secret", "refresh_minutes": "45", "color_percent": "true"}},
 		})
 	}); err != nil {
 		t.Fatal(err)
@@ -186,8 +190,17 @@ func TestBackupRoundTripRestoresSourceAuthentication(t *testing.T) {
 	}
 	loginTestCredentials(t, "source-login", "source-password")
 	widgets, err := widgetConfigs(appStore.Snapshot())
-	if err != nil || len(widgets) != 2 || widgets[0].Options["api_key"] != "service-secret" {
+	if err != nil || len(widgets) != 3 || widgets[0].Options["api_key"] != "service-secret" {
 		t.Fatalf("restored credentials could not be decrypted: %v", err)
+	}
+	if err := validateWidgetConfig(widgets[2]); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(widgets[2].Fields, stockFields) {
+		t.Fatalf("stock field order changed: %#v", widgets[2].Fields)
+	}
+	if widgets[2].Options["color_percent"] != "true" || widgets[2].Options["refresh_minutes"] != "45" || widgets[2].Options["symbol"] != "MSFT,AAPL" || widgets[2].Options["api_key"] != "stock-secret" || strings.Contains(state.Settings[widgetSettingsKey], "stock-secret") {
+		t.Fatal("stock order or encrypted key did not round trip")
 	}
 	if widgets[0].Page != dockerWidgetPage {
 		t.Fatalf("Docker widget restored on page %d", widgets[0].Page)

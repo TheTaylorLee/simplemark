@@ -342,6 +342,38 @@ test("widget refresh keeps its deadline across rerenders and displays data after
   assert.equal(latest.children[0], marker);
 });
 
+test("stocks use a per-card interval and manual refresh restarts the countdown", async () => {
+  const {context, requests, timers, advance} = widgetLoadingContext();
+  const widget = {id: "stock", type: "stocks"};
+  const target = Object.assign(new Element(), {isConnected: true});
+  context.settings.widget_refresh_interval = "1";
+  assert.equal(context.widgetRefreshInterval(widget), 1800000);
+  widget.options = {refresh_minutes: "5"};
+  const initial = context.loadWidgetData(widget, target);
+  context.scheduleWidgetRefresh(widget, target);
+  requests[0].resolve({value: "first"});
+  await initial;
+  advance(60000);
+  await context.loadWidgetData(widget, target);
+  assert.equal(requests.length, 1);
+  const manual = context.loadWidgetData(widget, target, true);
+  requests[1].resolve({value: "updated"});
+  await manual;
+  assert.equal(target.textContent, "updated");
+  advance(240000);
+  const [id, timer] = timers.entries().next().value;
+  assert.equal(timer.delay, 300000);
+  timers.delete(id);
+  await timer.callback();
+  assert.equal(requests.length, 2);
+  assert.equal(timers.values().next().value.delay, 60000);
+  advance(60000);
+  const automatic = timers.values().next().value.callback();
+  requests[2].resolve({value: "next"});
+  await automatic;
+  assert.equal(target.textContent, "next");
+});
+
 test("weather requests are limited to hourly intervals even after a failed refresh", async () => {
   const {context, requests, timers, events, advance} = widgetLoadingContext();
   const widget = {id: "weather", type: "weather"};
@@ -1809,4 +1841,19 @@ test("Docker logs use the saved count and Apply updates only that setting before
   assert.equal(run("dockerSettingsPayload().docker_log_lines"), "250");
   assert.equal(run("settings.docker_log_lines"), "250");
   assert.deepEqual([...run("logCalls")], ["/api/docker/containers/abc/logs", "/api/settings", "/api/docker/containers/abc/logs"]);
+});
+
+test("stock table keeps column order and colors only nonzero percentages when enabled", () => {
+  const source = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const context = {document: {createElement: () => new Element()}};
+  vm.runInNewContext(source.slice(source.indexOf("function renderStockTable("), source.indexOf("function renderWidgetValues(")), context);
+  for (const colorPercent of [true, false]) {
+    const target = new Element();
+    const headers = ["Symbol", "Day %", "Change"];
+    context.renderStockTable(target, {headers, colorPercent, rows: [["ABC", "-3.00%", "-2.00"], ["DEF", "+1.25%", "+2.00"], ["XYZ", "+0.00%", "0.00"]]});
+    const [head, body] = target.children[0].children;
+    assert.deepEqual(head.children[0].children.map(cell => cell.textContent), headers);
+    assert.deepEqual(body.children.map(row => row.children[1].className || ""),
+      [colorPercent ? "stock-loss" : "", colorPercent ? "stock-gain" : "", ""]);
+  }
 });

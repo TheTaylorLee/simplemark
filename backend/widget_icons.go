@@ -93,7 +93,7 @@ func syncWidgetIconsWithFallbackFrom(ctx context.Context, cacheDir, primaryTreeU
 func widgetIconDefinitions() []WidgetDefinition {
 	definitions := make([]WidgetDefinition, 0, len(widgetTypeNames))
 	for _, entry := range widgetTypeNames {
-		if entry.Type == "disk-space" {
+		if entry.Type == "disk-space" || entry.Type == "stocks" {
 			continue
 		}
 		if definition, exists := widgetDefinitionByType[entry.Type]; exists {
@@ -333,6 +333,9 @@ func downloadWidgetIcon(ctx context.Context, cacheDir, rawBaseURL string, client
 }
 
 func readCachedWidgetIcon(widgetType, style string) ([]byte, bool, error) {
+	if widgetType == "stocks" {
+		return stocksWidgetIcon(style), false, nil
+	}
 	if widgetType == "disk-space" {
 		return diskSpaceWidgetIcon(style), false, nil
 	}
@@ -625,4 +628,18 @@ func sanitizeWidgetCustomSVG(body []byte) ([]byte, error) {
 		return nil, errors.New("Icon SVG is empty")
 	}
 	return out.Bytes(), nil
+}
+
+func stocksWidgetIcon(style string) []byte {
+	bars, trend := "#60a5fa", "#4ade80"
+	switch style {
+	case "light":
+		bars, trend = "#fff", "#fff"
+	case "dark":
+		bars, trend = "#111827", "#111827"
+	}
+	return []byte(fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+        <path fill="%s" d="M2 17h3v5H2zm5-4h3v9H7zm5 2h3v7h-3zm5-5h3v12h-3z"/>
+        <path fill="none" stroke="%s" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M2.5 12.5 8.5 7l5 3L21 2.5M15 2.5h6v6"/>
+    </svg>`, bars, trend))
 }

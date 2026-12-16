@@ -42,6 +42,9 @@
   Calendar event rows link to release pages using configured href
   base URLs and distinguish Sonarr from Radarr. Calendar requests must keep the
   usual timeout and response-size limits.
+- Cloning a widget creates a separate ID. Preserve blank secrets server-side only for a matching source type.
+- Stocks uses a built-in themed chart icon unless overridden. New widgets start with NASDAQ (^IXIC). Stocks stores one to 20 unique tickers in order in the comma-separated symbol option. Keep single symbols compatible and render quotes as scrollable rows. Use refresh_minutes (1–1440, default 30) independently of the global interval. Manual refresh resets the countdown.
+- Keep stock headers sticky and percentage colors opt-in. Hide scrollbars while retaining scrolling and ignore retired historical columns on saved cards.
 - Weather uses Open-Meteo's location-local date, defaults to a 4×1 card for
   today, and can show the next two days or a scrollable list of today's hours.
   Use the weather-specific hourly refresh interval regardless of global settings.
@@ -51,7 +54,7 @@
   controls, and Portainer's Docker/Kubernetes modes. AdGuard's average DNS
   latency is a service-specific statistic; do not add generic health checks.
 - Keep widget creation in the shared type picker, display-field selection as
-  checkboxes capped at four, and drag/drop available over both cards and empty
+  checkboxes capped at four except for Stocks, which allows all columns, and drag/drop available over both cards and empty
   widget-grid space. Tracearr summaries must omit bandwidth metrics; stream
   rows show the viewer, server, and played percentage as a shaded background.
   An empty Tracearr streams view displays no empty-state message.

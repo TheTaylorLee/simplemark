@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -162,8 +163,12 @@ func TestStocksWidgetAdapterLoadsQuoteAndMarketStatus(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch request.URL.Path {
 		case "/api/v1/quote":
-			if request.URL.Query().Get("symbol") != "AAPL" || request.URL.Query().Get("token") != "finnhub-key" {
+			if request.URL.Query().Get("symbol") == "" || request.URL.Query().Get("token") != "finnhub-key" {
 				t.Errorf("unexpected Finnhub quote query: %v", request.URL.Query())
+			}
+			if request.URL.Query().Get("symbol") == "BAD" {
+				http.NotFound(writer, request)
+				return
 			}
 			fmt.Fprint(writer, `{"c":192.45,"d":1.25,"dp":0.65}`)
 		case "/api/v1/stock/market-status":
@@ -183,18 +188,82 @@ func TestStocksWidgetAdapterLoadsQuoteAndMarketStatus(t *testing.T) {
 
 	data, err := fetchStocksWidgetDataAtRoot(context.Background(), WidgetConfig{
 		Name: "Stocks", Fields: widgetDefinitionByType["stocks"].DefaultFields,
-		Options: map[string]string{"symbol": "AAPL", "api_key": "finnhub-key"},
+		Options: map[string]string{"symbol": "aapl,BAD,MSFT", "api_key": "finnhub-key"},
 	}, root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []WidgetValue{
-		{Label: "Price", Value: "$192.45"},
-		{Label: "Change", Value: "+1.25"},
-		{Label: "Change percent", Value: "+0.65%"},
-		{Label: "US market", Value: "Open"},
+	want := &stockTable{Headers: []string{"Symbol", "Price", "Change", "Change percent", "US market"}, Rows: [][]string{
+		{"AAPL", "$192.45", "+1.25", "+0.65%", "Open"},
+		{"BAD", "Unavailable", "—", "—", "Open"},
+		{"MSFT", "$192.45", "+1.25", "+0.65%", "Open"},
+	}}
+	if !reflect.DeepEqual(data.Stocks, want) {
+		t.Fatalf("unexpected stocks: %#v", data.Stocks)
 	}
-	if !reflect.DeepEqual(data.Fields, want) {
-		t.Fatalf("unexpected Stocks fields: %#v", data.Fields)
+}
+
+func TestLegacyStockColumns(t *testing.T) {
+	old := []WidgetField{{Path: "return30d"}, {Path: "return90d"}, {Path: "return1y"}, {Path: "return5y"}, {Path: "returnMax"}}
+	widget := WidgetConfig{Type: "stocks", Fields: old}
+	defaults := widgetDefinitionByType["stocks"].DefaultFields
+	if !reflect.DeepEqual(sanitizedWidget(widget).Fields, defaults) {
+		t.Fatal("expected live columns for history-only card")
+	}
+	selected := []WidgetField{defaults[2], defaults[0]}
+	widget.Fields = append(old, selected...)
+	if !reflect.DeepEqual(sanitizedWidget(widget).Fields, selected) {
+		t.Fatal("live column selection changed")
+	}
+}
+
+func TestStockSymbolLimits(t *testing.T) {
+	symbols := "A"
+	for i := 1; i < 20; i++ {
+		symbols += fmt.Sprintf(",S%d", i)
+	}
+	for _, valid := range []string{"AAPL", symbols} {
+		if _, err := stockSymbols(valid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, invalid := range []string{"A,a", "NASDAQ,^IXIC", "A,", symbols + ",EXTRA"} {
+		if _, err := stockSymbols(invalid); err == nil {
+			t.Errorf("accepted %q", invalid)
+		}
+	}
+}
+
+func TestStockRefreshMinutes(t *testing.T) {
+	widget := WidgetConfig{Type: "stocks", Name: "Stocks", Width: 4, Height: 1, Options: map[string]string{"symbol": "AAPL", "api_key": "test"}}
+	for _, minutes := range []string{"", "1", "30", "1440"} {
+		widget.Options["refresh_minutes"] = minutes
+		if err := validateWidgetConfig(widget); err != nil {
+			t.Errorf("rejected %q: %v", minutes, err)
+		}
+	}
+	for _, minutes := range []string{"0", "1.5", "1441", "NaN"} {
+		widget.Options["refresh_minutes"] = minutes
+		if err := validateWidgetConfig(widget); err == nil {
+			t.Errorf("accepted %q", minutes)
+		}
+	}
+}
+
+func TestStocksDefaults(t *testing.T) {
+	for style, color := range map[string]string{"colored": "#4ade80", "light": "#fff", "dark": "#111827"} {
+		icon, fallback, err := readCachedWidgetIcon("stocks", style)
+		if err != nil || fallback || !strings.Contains(string(icon), `stroke="`+color+`"`) {
+			t.Errorf("missing %s stocks icon", style)
+		}
+	}
+	var symbol string
+	for _, option := range widgetDefinitionByType["stocks"].Options {
+		if option.Name == "symbol" {
+			symbol = option.Default
+		}
+	}
+	if symbol != "NASDAQ" || finnhubSymbol(symbol) != "^IXIC" || finnhubSymbol("AAPL") != "AAPL" {
+		t.Fatal("unexpected stock default or ticker mapping")
 	}
 }
