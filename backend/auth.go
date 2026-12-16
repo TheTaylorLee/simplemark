@@ -35,10 +35,10 @@ const (
 	authMaxPasswordBytes = 1024
 )
 
-//go:embed templates/login.html
-var loginTemplateFiles embed.FS
+//go:embed templates/*.html
+var pageFiles embed.FS
 
-var loginTemplate = template.Must(template.ParseFS(loginTemplateFiles, "templates/login.html"))
+var pageTemplates = template.Must(template.ParseFS(pageFiles, "templates/*.html"))
 
 var authSessions = newAuthSessions()
 var authAccessMu sync.RWMutex
@@ -53,6 +53,7 @@ var dummyAuthPasswordHash = func() []byte {
 const authenticationPasswordHashPrefix = "sha256:"
 
 type loginPageData struct {
+	AssetVersion        int64
 	BackgroundURL       string
 	BackgroundOpacity   string
 	WallpaperBrightness string
@@ -125,6 +126,18 @@ func (s *authSessionState) valid(r *http.Request) bool {
 		return false
 	}
 	return true
+}
+
+// The expiration timestamp is unique to the sign-in and keeps the session
+// token out of the HTML and public asset URLs.
+func (s *authSessionState) assetVersion(r *http.Request) int64 {
+	cookie, err := r.Cookie(authCookieName)
+	if err != nil {
+		return 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sessions[cookie.Value].UnixNano()
 }
 
 func (s *authSessionState) revoke(w http.ResponseWriter, r *http.Request) {
@@ -408,6 +421,7 @@ func writeAuthenticationPage(w http.ResponseWriter, status int, message, usernam
 		backgroundURL = (&url.URL{Path: "/backgrounds/" + backgroundName}).String()
 	}
 	data := loginPageData{
+		AssetVersion:        time.Now().UnixNano(),
 		BackgroundURL:       backgroundURL,
 		BackgroundOpacity:   fmt.Sprintf("%.2f", float64(clampedSetting(settings["background_opacity"], 100, 0, 100))/100),
 		WallpaperBrightness: fmt.Sprintf("%.2f", float64(clampedSetting(settings["wallpaper_brightness"], 100, 0, 200))/100),
@@ -419,7 +433,7 @@ func writeAuthenticationPage(w http.ResponseWriter, status int, message, usernam
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	if err := loginTemplate.Execute(w, data); err != nil {
+	if err := pageTemplates.ExecuteTemplate(w, "login.html", data); err != nil {
 		log.Printf("render login page: %v", err)
 	}
 }

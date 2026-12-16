@@ -1,5 +1,6 @@
 # Appearance and interface
 
+- Keep application HTML uncached and version bundled scripts, styles and the default page icon per sign-in.
 - The home button returns to the main page and is shown when additional
   widget pages or the Docker tab are enabled. The Docker icon precedes Home.
 - The Home bookmark panel keeps its centered width and defaults to full height.

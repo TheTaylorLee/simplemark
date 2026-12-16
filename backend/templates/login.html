@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Sign in · Simplemark</title>
-  <link rel="icon" href="/static/default-icon.svg?v=2">
-  <link rel="stylesheet" href="/static/app.css?v=64">
+  <link rel="icon" href="/static/default-icon.svg?v={{.AssetVersion}}">
+  <link rel="stylesheet" href="/static/app.css?v={{.AssetVersion}}">
 </head>
 <body class="login-page" style="--page-color:{{.PageColor}}">
   {{if .BackgroundURL}}
@@ -27,6 +27,6 @@
       <button type="submit">{{if .Setup}}Set credentials{{else}}Sign in{{end}}</button>
     </form>
   </main>
-  <script src="/static/password-peek.js?v=1"></script>
+  <script src="/static/password-peek.js?v={{.AssetVersion}}"></script>
 </body>
 </html>

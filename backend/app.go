@@ -401,7 +401,8 @@ func runServer() error {
 	mux.HandleFunc("/login", loginHandler)
 	mux.HandleFunc("/setup", setupHandler)
 	mux.HandleFunc("/logout", logoutHandler)
-	mux.HandleFunc("/db", dbPageHandler)
+	mux.HandleFunc("/{$}", applicationPage("index.html"))
+	mux.HandleFunc("/db", applicationPage("db.html"))
 	mux.HandleFunc("/api/db/entries", dbEntriesHandler)
 	mux.HandleFunc("/api/db/entry", dbEntryHandler)
 	mux.HandleFunc("/api/nodes", nodesHandler)
@@ -455,12 +456,19 @@ func runServer() error {
 	}
 }
 
-func dbPageHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
-		return
+func applicationPage(name string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		data := struct{ AssetVersion int64 }{authSessions.assetVersion(r)}
+		if err := pageTemplates.ExecuteTemplate(w, name, data); err != nil {
+			log.Printf("render %s: %v", name, err)
+		}
 	}
-	http.ServeFile(w, r, "/app/templates/db.html")
 }
 
 func jsonOut(w http.ResponseWriter, status int, value any) {

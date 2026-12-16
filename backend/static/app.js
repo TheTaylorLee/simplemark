@@ -15,7 +15,7 @@ let pendingWidgetPage = 0;
 let pendingWidgetSide = "left";
 let initialFolderExpansionSet = false;
 const expandedFolders = new Set();
-const BUILTIN_ICON_URL = "/static/default-icon.svg?v=2";
+const BUILTIN_ICON_URL = document.querySelector("#page-icon").href;
 let draggedWidgetId = null;
 let editingSectionId = null;
 let cloningSection = null;

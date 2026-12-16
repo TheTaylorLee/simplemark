@@ -562,3 +562,36 @@ func TestLoginRepairsDamagedWidgetConfiguration(t *testing.T) {
 		t.Fatalf("recovered settings are not backup compatible: %v", err)
 	}
 }
+
+func TestApplicationAssetsRefreshPerSignIn(t *testing.T) {
+	setupAuthTestStore(t)
+	signIn := func() *http.Cookie {
+		w := httptest.NewRecorder()
+		if err := authSessions.create(w, httptest.NewRequest("POST", "/login", nil)); err != nil {
+			t.Fatal(err)
+		}
+		return w.Result().Cookies()[0]
+	}
+	render := func(cookie *http.Cookie, name string) string {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.AddCookie(cookie)
+		w := httptest.NewRecorder()
+		applicationPage(name)(w, r)
+		body := w.Body.String()
+		if w.Header().Get("Cache-Control") != "no-store" || strings.Contains(body, cookie.Value) {
+			t.Fatalf("unsafe page response for %s", name)
+		}
+		version := fmt.Sprintf("?v=%d", authSessions.assetVersion(r))
+		if !strings.Contains(body, ".js"+version) || !strings.Contains(body, ".css"+version) || strings.Count(body, "/static/") != strings.Count(body, version) {
+			t.Fatalf("missing asset version for %s", name)
+		}
+		return body
+	}
+	first, second := signIn(), signIn()
+	for _, name := range []string{"index.html", "db.html"} {
+		page := render(first, name)
+		if page != render(first, name) || page == render(second, name) {
+			t.Errorf("expected stable URLs within a session and fresh URLs after sign-in for %s", name)
+		}
+	}
+}

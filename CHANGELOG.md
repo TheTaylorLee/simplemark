@@ -1,6 +1,7 @@
 # Changelog
 
 ## v2.5.0
+- Refresh dashboard and database scripts and styles on each sign-in.
 - Use the browser clock and time zone for Calendar so today’s events remain visible across UTC midnight.
 - Clone widget sections with their widgets, shortcuts, saved settings and custom icons.
 - Allow all available Stocks columns to be displayed together.
