@@ -1848,7 +1848,7 @@ test("Docker logs use the saved count and Apply updates only that setting before
     showDockerLogs({id:"abc", name:"Example"});
   `);
   assert.equal(count.value, "50");
-  assert.deepEqual(content.children.map(row => row.textContent), ["<tag>", "", "last"]);
+  assert.deepEqual(content.children.map(row => row.children[0].children.join("")), ["<tag>", "", "last"]);
   count.valueAsNumber = 250;
   await select("#docker-log-form").onsubmit({preventDefault() {}});
   assert.equal(select("#docker-log-lines").value, "250");
@@ -1870,4 +1870,86 @@ test("stock table keeps column order and colors only nonzero percentages when en
     assert.deepEqual(body.children.map(row => row.children[1].className || ""),
       [colorPercent ? "stock-loss" : "", colorPercent ? "stock-gain" : "", ""]);
   }
+});
+
+test("widget health prioritizes Docker, respects unhealthy-only and tolerates missing data", () => {
+  const {run} = searchContext();
+  run(`
+    settings = {docker_enabled: "true", widget_health: "true", widget_unhealthy_only: "true"};
+    const sample = {name: "media", state: "running", status: "Up (healthy)"};
+    dockerInventory = [sample];
+    const label = document.createElement("span");
+    label.healthWidget = {id:"test", healthContainer:"media"};
+    const health = () => {updateWidgetHealth(label); return label.hidden ? "" : label.textContent};
+    widgetDataCache.set(widgetCacheKey(label.healthWidget), {data:{health:"Stopped"}});
+  `);
+  assert.equal(run("health()"), "");
+  assert.equal(run('sample.status = "Up (unhealthy)"; health()'), "Unhealthy");
+  assert.equal(run('sample.status = "Up"; settings.widget_unhealthy_only = "false"; health()'), "Running");
+  assert.equal(run('sample.state = "exited"; health()'), "Stopped");
+  assert.equal(run('dockerInventory = []; health()'), "Stopped");
+  assert.equal(run('label.failed = true; health()'), "Unknown");
+  assert.equal(run('widgetDataCache.clear(); label.healthWidget.healthContainer = ""; health()'), "");
+});
+
+test("Docker totals include running samples only and highlight strictly above 50%", () => {
+  const {run, select} = searchContext();
+  run(`
+    const samples = [{name:"one", state:"running", hostCPUs:4, cpu:"50%", cpuPercent:50, memory:"1 GiB",memoryBytes:1073741824,memoryPercent:50.01},
+      {name:"two", state:"exited",cpuPercent:23},{name:"three",state:"running",cpuPercent:101.2}];
+    settings.docker_high_usage = "true";
+  `);
+  assert.equal(run("dockerTotals(samples).count"), "2/3");
+  assert.equal(run("dockerTotals(samples).usage"), "CPU 37.8% · RAM 1 GiB*");
+  assert.equal(run('dockerTotals([{state:"running",hostCPUs:4,cpuPercent:401}]).cpu'), "100%");
+  assert.equal(run('dockerTotals([{state:"running",cpuPercent:20}]).cpu'), "—");
+  assert.equal(run('dockerTotals([]).cpu'), "0%");
+  const metrics = run("dockerContainerRow(samples[0]).children[1].children[0].children");
+  assert.ok(!metrics[0].className);
+  assert.equal(metrics[2].className, "docker-high");
+  run("renderDockerContainers(samples)");
+  assert.equal(select("#docker-containers").children.length, 1);
+  run('settings.docker_grand_totals = "true"; renderDockerContainers(samples)');
+  assert.match(select("#docker-containers").children[0].textContent, /Running 2\/3/);
+});
+
+test("Docker log parsing recognizes levels, malformed JSON, ANSI, keywords and filters", () => {
+  const {run, select} = searchContext();
+  run(`
+    settings = {docker_log_keywords:JSON.stringify([{text:"a+b",color:"#123abc"}])};
+    $("#log-highlight").checked = true;
+    logFollow.checked = true;
+    logEntries = ['2026-12-16T12:00:00Z {"level":"WARN","message":"<script>"}',
+      'panic a+b', '{bad json', 'ERR failed', 'information'].map(parseLog);
+    renderLogs();
+  `);
+  assert.equal(run('logEntries.map(e => e.level).join(",")'), "Warning,Fatal,Other,Error,Other");
+  assert.equal(run('logEntries[0].json.message'), "<script>");
+  assert.equal(run('logContent.children[1].children[0].children.at(-1).style.color'), "#123abc");
+  assert.equal(run('parseLog("\\x1b[31mERROR\\x1b[0m",0).plain'), "ERROR");
+  assert.equal(run('const ansi = {}; applyAnsi(ansi,"\\x1b[44;31m"); ansi.backgroundColor'), "#2472c8");
+  run('logFilters.add("Error"); renderLogs()');
+  assert.equal(select("#docker-log-content").children[0].dataset.number, 4);
+  run('logFind.value = "fail"; renderLogs()');
+  assert.equal(select("#log-matches").textContent, "1/1");
+  assert.equal(run('Array.from({length:10000}, (_, i) => parseLog("Info " + i, i)).at(-1).number'), 10000);
+});
+
+test("widget health automatically follows a unique name unless explicitly overridden", () => {
+  const {run} = searchContext();
+  run(`
+    settings = {docker_enabled:"true", widget_health:"true"};
+    const widget = {id:"media", name:" Plex "};
+    const label = document.createElement("span");
+    label.healthWidget = widget;
+    const readHealth = () => {updateWidgetHealth(label); return label.hidden ? "" : label.textContent;};
+    dockerInventory = [{name:"plex", state:"running",status:"Up (healthy)"}, {name:"backup",state:"exited"}];
+  `);
+  assert.equal(run("readHealth()"), "Healthy");
+  assert.equal(run('widget.healthContainer = "backup"; readHealth()'), "Stopped");
+  assert.equal(run('widget.healthContainer = "missing"; readHealth()'), "Unknown");
+  assert.equal(run('widget.healthContainer = ""; widget.healthServiceOnly = true; readHealth()'), "");
+  assert.equal(run('widget.healthServiceOnly = false; widget.name = "Backup"; readHealth()'), "Stopped");
+  assert.equal(run('dockerInventory.push({name:"BACKUP",state:"running"}); readHealth()'), "");
+  assert.equal(run('widget.name = "Plex"; settings.docker_enabled = "false"; readHealth()'), "");
 });

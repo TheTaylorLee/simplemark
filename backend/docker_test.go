@@ -362,3 +362,64 @@ func TestDockerStackActionTargetsExistingServiceContainers(t *testing.T) {
 		}
 	}
 }
+
+func TestMonitoringInputs(t *testing.T) {
+	for _, input := range []Settings{
+		{"docker_log_keywords": `[{"text":"hello","color":"red"}]`},
+		{"docker_log_keywords": `[{"text":" ","color":"#abc123"}]`},
+		{"docker_high_usage": "yes"}, {"widget_health": "yes"},
+	} {
+		if validateDockerSettings(input) == nil {
+			t.Fatalf("allowed invalid settings %v", input)
+		}
+	}
+	if err := validateDockerSettings(Settings{"widget_health": "true", "docker_stack_totals": "false", "docker_log_keywords": `[{"text":"a+b","color":"#abc123"}]`}); err != nil {
+		t.Fatal(err)
+	}
+	for raw, want := range map[string]float64{"1.5GiB": 1.5 * (1 << 30), "128 MiB": 128 << 20, "0B": 0} {
+		if got := dockerBytes(raw); got == nil || *got != want {
+			t.Errorf("bad size %q", raw)
+		}
+	}
+	if dockerBytes("--") != nil || dockerPercent("NaN%") != nil || dockerPercent("--") != nil {
+		t.Fatal("invalid samples must be missing")
+	}
+	if n := dockerPercent("105.22%"); n == nil || *n != 105.22 {
+		t.Fatal("multicore percentage lost")
+	}
+}
+
+func TestReportedWidgetHealth(t *testing.T) {
+	for raw, want := range map[string]string{`{"health":"healthy"}`: "Healthy", `{"healthy":false}`: "Unhealthy", `{"status":"running"}`: "Running", `{"status":"ok"}`: "", `{"status":"secret"}`: "", `{"items":[{"healthy":false}]}`: ""} {
+		var root any
+		if err := json.Unmarshal([]byte(raw), &root); err != nil {
+			t.Fatal(err)
+		}
+		if got := widgetDataFromRoot(root, nil, nil).Health; got != want {
+			t.Errorf("%s got %q want %q", raw, got, want)
+		}
+	}
+}
+
+func TestDockerStatsIncludeHostCapacity(t *testing.T) {
+	dir := t.TempDir()
+	id := strings.Repeat("a", 64)
+	script := `#!/bin/sh
+case "$3" in
+info) echo 16 ;;
+stats) echo '{"ID":"` + id + `","CPUPerc":"240.00%","MemUsage":"1GiB / 8GiB","MemPerc":"12.5%"}' ;;
+*) exit 1 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "docker"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	config := dockerDeployment{socket: filepath.Join(dir, "docker.sock")}
+	containers := []dockerContainer{{ID: id, State: "running"}}
+	config.stats(context.Background(), containers)
+	sample := containers[0]
+	if sample.HostCPUs != 16 || sample.CPUPercent == nil || *sample.CPUPercent != 240 {
+		t.Fatalf("unexpected sample %+v", sample)
+	}
+}

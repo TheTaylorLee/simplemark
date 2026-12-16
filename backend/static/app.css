@@ -1141,6 +1141,7 @@ body.widget-dragging .widget-area:not([hidden]) > div > .widget-column:empty {
 #docker-status { margin: 8px 0; overflow-wrap: anywhere; }
 #docker-containers {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 10px;
   min-height: 0;
@@ -1154,6 +1155,24 @@ body.widget-dragging .widget-area:not([hidden]) > div > .widget-column:empty {
   font-weight: 600;
   line-height: 28px;
   overflow-wrap: anywhere;
+}
+.widget-health { margin-inline-start: auto; flex: none; font-size: .8em; color: color-mix(in srgb, var(--secondary-text) 75%, transparent); }
+.widget-health.failed { color: #ef5252; }
+.docker-high { color: color-mix(in srgb, var(--secondary-text) 48%, #f59e42); }
+.docker-grand { display: block; padding: 6px 0; font-variant-numeric: tabular-nums; }
+.docker-project summary.stack-metrics { display: flex; align-items: center; gap: 6px; height: 28px; white-space: nowrap; }
+.stack-metrics::before { content: "▸"; }
+details[open] > .stack-metrics::before { content: "▾"; }
+.stack-metrics .docker-stack-actions { order: 1; margin-inline-start: auto; }
+.stack-name, .stack-usage { overflow: hidden; text-overflow: ellipsis; }
+.stack-usage, .stack-count { font-size: .84em; font-weight: 400; color: var(--secondary-text); }
+.stack-usage { flex-shrink: 0; max-width: 52%; }
+.stack-name { min-width: 2ch; }
+@container docker-containers (max-width: 450px) {
+  .stack-usage { font-size: .76em; }
+  .stack-usage .metric-prefix { display: none; }
+  .docker-project summary.stack-metrics { gap: 3px; }
+  .stack-metrics .docker-stack-actions { gap: 1px; }
 }
 .docker-stack-actions { float: right; display: flex; gap: 4px; margin-inline-start: 8px; }
 .docker-stack-actions button:disabled { pointer-events: none; }
@@ -1208,17 +1227,30 @@ body.widget-dragging .widget-area:not([hidden]) > div > .widget-column:empty {
   height: 100%;
   min-height: 0;
 }
-#docker-log-dialog form { grid-template-rows: auto auto minmax(0, 1fr); }
+#docker-log-dialog form { grid-template-rows: auto auto auto minmax(0, 1fr); }
 .docker-log-controls, .docker-log-controls label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 #docker-log-count { width: 7em; }
-#docker-log-content > span { display: block; min-height: 1lh; }
+#docker-log-content { position: relative; counter-reset: log-line; }
+#docker-log-content > span { display: grid; grid-template-columns: minmax(0,1fr) auto; min-height: 1lh; }
+#docker-log-content > span > button { opacity: 0; align-self: start; }
+#docker-log-content > span:hover > button, #docker-log-content > span > button:focus { opacity: 1; }
+#docker-log-content button { font: inherit; font-size: .85em; padding: 0 5px; margin-inline: 4px; }
+#docker-log-content mark { color: #151922; background: #ffe28a; }
+#docker-log-content mark.current { background: #ff974e; outline: 1px solid white; }
+@media (hover: none) { #docker-log-content > span > button { opacity: .75; } }
+.log-tools { display: grid; gap: 6px; min-width: 0; }
+#log-find { flex: 1; min-width: 8em; width: 12em; }
+#log-filters button { font-size: .8rem; padding: 3px 8px; }
+#log-filters [aria-pressed=true] { background: #334e72; border-color: #80bbff; }
+#log-keywords input[type=color] { width: 48px; padding: 2px; }
+#log-keywords input:not([type=color]) { flex: 1; }
+#log-keywords > div { margin-bottom: 6px; }
 #docker-log-form:has(#docker-log-numbers:checked) #docker-log-content > span {
   display: grid;
-  grid-template-columns: 6ch minmax(0, 1fr);
-  counter-increment: log-line;
+  grid-template-columns: 6ch minmax(0, 1fr) auto;
 }
 #docker-log-content {
-  counter-reset: log-line;
+  min-width: 0;
   scrollbar-width: auto;
   scrollbar-color: #94a3b8 rgba(255,255,255,.08);
   scrollbar-gutter: stable;
@@ -1230,12 +1262,14 @@ body.widget-dragging .widget-area:not([hidden]) > div > .widget-column:empty {
   overflow-wrap: normal;
 }
 #docker-log-form:has(#docker-log-numbers:checked) #docker-log-content > span::before {
+  counter-increment: log-line;
   content: counter(log-line);
   text-align: right;
   padding-right: 1ch;
   opacity: .65;
   user-select: none;
 }
+#docker-log-form:has(#docker-log-numbers:checked) #docker-log-content.filtered > span::before { content: attr(data-number); }
 .docker-log-heading { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
 .docker-log-heading h2 { min-width: 0; overflow-wrap: anywhere; }
 .docker-log-heading button { flex: none; }

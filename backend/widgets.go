@@ -68,25 +68,28 @@ type WidgetDefinition struct {
 }
 
 type WidgetConfig struct {
-	ID         string            `json:"id"`
-	Type       string            `json:"type"`
-	Name       string            `json:"name"`
-	Href       string            `json:"href,omitempty"`
-	Page       int               `json:"page"`
-	Side       string            `json:"side,omitempty"`
-	SectionID  string            `json:"sectionId,omitempty"`
-	Collapsed  bool              `json:"collapsed,omitempty"`
-	Icon       string            `json:"icon,omitempty"`
-	Width      int               `json:"width"`
-	Height     int               `json:"height"`
-	Fields     []WidgetField     `json:"fields"`
-	Options    map[string]string `json:"options"`
-	CustomIcon string            `json:"customIcon,omitempty"`
-	HasSecret  bool              `json:"hasSecret,omitempty"`
-	SortOrder  int               `json:"sortOrder"`
+	HealthServiceOnly bool              `json:"healthServiceOnly,omitempty"`
+	HealthContainer   string            `json:"healthContainer,omitempty"`
+	ID                string            `json:"id"`
+	Type              string            `json:"type"`
+	Name              string            `json:"name"`
+	Href              string            `json:"href,omitempty"`
+	Page              int               `json:"page"`
+	Side              string            `json:"side,omitempty"`
+	SectionID         string            `json:"sectionId,omitempty"`
+	Collapsed         bool              `json:"collapsed,omitempty"`
+	Icon              string            `json:"icon,omitempty"`
+	Width             int               `json:"width"`
+	Height            int               `json:"height"`
+	Fields            []WidgetField     `json:"fields"`
+	Options           map[string]string `json:"options"`
+	CustomIcon        string            `json:"customIcon,omitempty"`
+	HasSecret         bool              `json:"hasSecret,omitempty"`
+	SortOrder         int               `json:"sortOrder"`
 }
 
 type WidgetData struct {
+	Health          string           `json:"health,omitempty"`
 	Stocks          *stockTable      `json:"stocks,omitempty"`
 	DiskUsedPercent *float64         `json:"diskUsedPercent,omitempty"`
 	Weather         *weatherForecast `json:"weather,omitempty"`
@@ -1570,7 +1573,12 @@ func widgetSizeLimits(widgetType string) (int, int) {
 	return 4, 3
 }
 
+var healthContainerName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$`)
+
 func validateWidgetConfig(widget WidgetConfig) error {
+	if widget.HealthContainer != "" && !healthContainerName.MatchString(widget.HealthContainer) {
+		return errors.New("Invalid monitoring container name")
+	}
 	if widget.Type == "section" {
 		if strings.TrimSpace(widget.Name) == "" || len(widget.Name) > 120 {
 			return errors.New("Section name is required and must be 120 characters or fewer")
@@ -2700,7 +2708,7 @@ func fetchCustomAPIWidgetData(ctx context.Context, widget WidgetConfig, endpoint
 				Additional: field.Additional, AdditionalColor: field.AdditionalColor,
 			})
 		}
-		return WidgetData{Items: items, Layout: "list"}, nil
+		return WidgetData{Health: serviceHealth(root), Items: items, Layout: "list"}, nil
 	case "dynamic-list":
 		listValue := root
 		if path := widget.Options["items_path"]; path != "" {
@@ -2731,7 +2739,7 @@ func fetchCustomAPIWidgetData(ctx context.Context, widget WidgetConfig, endpoint
 			}
 			items = append(items, item)
 		}
-		return WidgetData{Items: items, Layout: "dynamic-list"}, nil
+		return WidgetData{Health: serviceHealth(root), Items: items, Layout: "dynamic-list"}, nil
 	default:
 		return widgetDataFromRoot(root, widget.Fields, nil), nil
 	}
@@ -3279,8 +3287,37 @@ func fetchNativeServiceWidgetData(ctx context.Context, widget WidgetConfig) (Wid
 	return widgetDataFromRoot(root, widget.Fields, items), nil
 }
 
+// Only accept explicit service health, never arbitrary response text or request status.
+func serviceHealth(root any) string {
+	obj, _ := root.(map[string]any)
+	for _, key := range []string{"health", "healthy", "status"} {
+		switch value := obj[key].(type) {
+		case bool:
+			if key == "status" {
+				continue
+			}
+			if value {
+				return "Healthy"
+			}
+			return "Unhealthy"
+		case string:
+			switch strings.ToLower(value) {
+			case "healthy":
+				return "Healthy"
+			case "unhealthy":
+				return "Unhealthy"
+			case "running":
+				return "Running"
+			case "stopped":
+				return "Stopped"
+			}
+		}
+	}
+	return ""
+}
+
 func widgetDataFromRoot(root any, fields []WidgetField, items []WidgetValue) WidgetData {
-	result := WidgetData{Fields: make([]WidgetValue, 0, len(fields)), Items: items}
+	result := WidgetData{Health: serviceHealth(root), Fields: make([]WidgetValue, 0, len(fields)), Items: items}
 	for _, field := range fields {
 		value, exists := jsonPathValue(root, field.Path)
 		text := ""

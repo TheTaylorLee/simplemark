@@ -1676,13 +1676,17 @@ func settingsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	allowed := map[string]bool{
 		"appearance_theme": true, "appearance_accent": true, "appearance_radius": true, "appearance_depth": true, "folder_monochrome_color": true,
-		"docker_enabled": true, "docker_log_lines": true,
+		"docker_log_keywords": true,
+		"docker_enabled":      true, "docker_log_lines": true,
 		"background": true, "background_mode": true, "background_color": true,
 		"background_opacity": true, "wallpaper_brightness": true, "glass_enabled": true, "glass_blur": true,
 		"glass_color": true, "glass_opacity": true, "bookmark_text_color": true,
 		"folder_text_color": true, "bookmark_spacing": true, "bookmark_panel_height": true, "bookmark_position": true, "default_icon": true, "web_icon": true,
 		"search_sites": true, "widget_pages": true, "toggle_bookmark_folders": true,
 		"widget_icon_style": true, "widget_font_size": true, "widget_refresh_interval": true,
+	}
+	for _, key := range monitoringFlags {
+		allowed[key] = true
 	}
 	if enabled, exists := authInput["auth_enabled"]; exists && enabled != "true" {
 		jsonOut(w, http.StatusBadRequest, map[string]string{"error": "Authentication cannot be disabled"})
