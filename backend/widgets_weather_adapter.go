@@ -16,6 +16,7 @@ func init() {
 		Type: "weather", Name: "Weather", Category: "General",
 		FieldHelp: "Enter decimal coordinates for your location. Forecasts use the location's local time.",
 		Options: []WidgetOption{
+			{Name: "refresh_minutes", Label: "Refresh interval (minutes)", Type: "number", Default: "15", Min: 1, Max: 1440, Step: 1},
 			{Name: "latitude", Label: "Latitude", Type: "number", Required: true, Min: -90, Max: 90, Step: 0.000001},
 			{Name: "longitude", Label: "Longitude", Type: "number", Required: true, Min: -180, Max: 180, Step: 0.000001},
 			{Name: "temperature_unit", Label: "Temperature unit", Type: "select", Default: "Celsius", Choices: []string{"Celsius", "Fahrenheit"}},
@@ -33,6 +34,11 @@ type weatherOptions struct {
 }
 
 func weatherOptionsFromWidget(widget WidgetConfig) (weatherOptions, error) {
+	if raw := widget.Options["refresh_minutes"]; raw != "" {
+		if minutes, err := strconv.Atoi(raw); err != nil || minutes < 1 || minutes > 1440 {
+			return weatherOptions{}, errors.New("Weather refresh interval must be 1 to 1440 whole minutes")
+		}
+	}
 	latitude, err := strconv.ParseFloat(strings.TrimSpace(widget.Options["latitude"]), 64)
 	if err != nil || math.IsNaN(latitude) || math.Abs(latitude) > 90 {
 		return weatherOptions{}, errors.New("Latitude must be between -90 and 90")
@@ -53,9 +59,10 @@ func weatherOptionsFromWidget(widget WidgetConfig) (weatherOptions, error) {
 }
 
 type weatherForecast struct {
-	Unit  string        `json:"unit"`
-	Days  []weatherDay  `json:"days"`
-	Hours []weatherHour `json:"hours,omitempty"`
+	Current *float64      `json:"current"`
+	Unit    string        `json:"unit"`
+	Days    []weatherDay  `json:"days"`
+	Hours   []weatherHour `json:"hours,omitempty"`
 }
 
 type weatherDay struct {
@@ -93,6 +100,7 @@ func loadWeatherForecast(ctx context.Context, widget WidgetConfig, endpoint stri
 		"timezone":         {"auto"},
 		"temperature_unit": {unitParam},
 		"forecast_days":    {strconv.Itoa(options.days)},
+		"current":          {"temperature_2m"},
 		"daily":            {"temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code"},
 	}
 	if options.hourly {
@@ -104,6 +112,9 @@ func loadWeatherForecast(ctx context.Context, widget WidgetConfig, endpoint stri
 		return WidgetData{}, err
 	}
 	var response struct {
+		Current struct {
+			Temperature *float64 `json:"temperature_2m"`
+		} `json:"current"`
 		Daily struct {
 			Time   []string   `json:"time"`
 			High   []*float64 `json:"temperature_2m_max"`
@@ -127,7 +138,7 @@ func loadWeatherForecast(ctx context.Context, widget WidgetConfig, endpoint stri
 	if days == 0 || len(daily.High) < days || len(daily.Low) < days || len(daily.Chance) < days || len(daily.Code) < days {
 		return WidgetData{}, errors.New("Open-Meteo returned an incomplete daily forecast")
 	}
-	forecast := &weatherForecast{Unit: unit}
+	forecast := &weatherForecast{Unit: unit, Current: response.Current.Temperature}
 	for i, date := range daily.Time[:days] {
 		if _, err := time.Parse(time.DateOnly, date); err != nil {
 			return WidgetData{}, errors.New("Open-Meteo returned an invalid forecast date")

@@ -50,7 +50,10 @@
 - Keep stock headers sticky and percentage colors opt-in. Hide scrollbars while retaining scrolling and ignore retired historical columns on saved cards.
 - Weather uses Open-Meteo's location-local date, defaults to a 4×1 card for
   today, and can show the next two days or a scrollable list of today's hours.
-  Use the weather-specific hourly refresh interval regardless of global settings.
+  Show the current temperature today and highs and lows for future days.
+  Use refresh_minutes (1–1440, default 15) independently of global settings.
+- Host CPU and Host Memory use Linux procfs and the global refresh interval.
+  Keep percentage bars visible when no optional fields are selected.
 - Keep documented per-service widget options functional in their adapters, not
   just visible in the editor. This includes Custom API request/mapping modes,
   Home Assistant custom values, themed RSS feed layouts, media playback
