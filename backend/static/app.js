@@ -696,6 +696,13 @@ function renderWidget(widget, searchResult = false) {
       };
       header.appendChild(refresh);
     }
+    if (settings.widget_health === "true") {
+      const health = document.createElement("span");
+      health.healthWidget = widget;
+      health.className = "widget-health";
+      updateWidgetHealth(health);
+      header.appendChild(health);
+    }
     card.appendChild(header);
   }
 
@@ -1017,6 +1024,7 @@ async function loadWidgetData(widget, target, force = false) {
     }
     if (data.error) throw new Error(data.error);
     widgetDataCache.set(cacheKey, { time: Date.now(), data });
+    if (settings.widget_health === "true") refreshHealthLabels(widget.id, false);
     for (const element of connectedWidgetTargets(widget.id)) {
       if (cached && JSON.stringify(cached.data) === JSON.stringify(data)) {
         element.querySelector(".widget-refresh-error")?.remove();
@@ -1030,6 +1038,7 @@ async function loadWidgetData(widget, target, force = false) {
       if (cached) cached.time = 0;
       return;
     }
+    if (settings.widget_health === "true") refreshHealthLabels(widget.id, true);
     if (scheduled && !cached) widgetDataCache.set(cacheKey, {time: Date.now(), data: {error: error.message}});
     for (const element of connectedWidgetTargets(widget.id)) {
       if (!cached || cached.data.error) element.replaceChildren();
@@ -2322,6 +2331,8 @@ async function openSettings() {
   $("#toggle-bookmark-folders").checked = settings.toggle_bookmark_folders === "true";
   $("#widget-icon-style").value = settings.widget_icon_style || "colored";
   $("#widget-font-size").value = settings.widget_font_size || "15";
+  $("#widget-health").checked = settings.widget_health === "true";
+  $("#widget-unhealthy-only").checked = settings.widget_unhealthy_only === "true";
   $("#widget-refresh-interval").value = settings.widget_refresh_interval ?? "10";
   $("#background-opacity-value").textContent = `${$("#background-opacity").value}%`;
   $("#wallpaper-brightness-value").textContent = `${$("#wallpaper-brightness").value}%`;
@@ -2813,6 +2824,30 @@ function openWidgetDialog(type, widget = null, page = pendingWidgetPage, clone =
   nameInput.maxLength = 120;
   nameLabel.appendChild(nameInput);
   formFields.appendChild(nameLabel);
+  if (!["shortcut", "calendar", "weather"].includes(type) &&
+      (widget?.healthContainer || widget?.healthServiceOnly || (settings.widget_health === "true" && settings.docker_enabled === "true"))) {
+    const label = document.createElement("label");
+    label.textContent = "Health monitoring container";
+    const select = document.createElement("select");
+    select.name = "health-container";
+    const automatic = new Option("Automatic", "");
+    select.add(automatic);
+    select.add(new Option("Service health only", ":service"));
+    const updateSuggestion = () => {
+      const match = suggestedHealthContainer(nameInput.value);
+      automatic.text = match ? "Automatic · " + match : "Automatic · match widget name";
+    };
+    nameInput.addEventListener("input", updateSuggestion);
+    updateSuggestion();
+    const names = new Set((dockerInventory || []).map(c => c.name));
+    if (widget?.healthContainer) names.add(widget.healthContainer);
+    for (const name of [...names].sort()) {
+      select.add(new Option(name, name));
+    }
+    select.value = widget?.healthServiceOnly ? ":service" : widget?.healthContainer || "";
+    label.append(select);
+    formFields.append(label);
+  }
 
   const hrefLabel = document.createElement("label");
   hrefLabel.textContent = type === "shortcut" ? "Shortcut link (href)" : "Service link (href)";
@@ -3191,10 +3226,13 @@ $("#widget-form").onsubmit = async event => {
   if (page === DOCKER_WIDGET_PAGE && original?.page !== page) {
     side = (original?.side || pendingWidgetSide) === "right" ? "right" : "left";
   }
+  const healthChoice = form.elements.namedItem("health-container")?.value || "";
   const widget = {
     ...(existing || {}),
     type,
     name: read("widget-name").trim(),
+    healthContainer: healthChoice === ":service" ? "" : healthChoice,
+    healthServiceOnly: healthChoice === ":service",
     page,
     href: read("widget-href").trim(),
     width: Number(read("widget-width")),
@@ -3393,6 +3431,8 @@ async function saveSettings(closeAfterSave) {
     toggle_bookmark_folders: String($("#toggle-bookmark-folders").checked),
     widget_icon_style: $("#widget-icon-style").value,
     widget_font_size: $("#widget-font-size").value,
+    widget_health: String($("#widget-health").checked),
+    widget_unhealthy_only: String($("#widget-unhealthy-only").checked),
     widget_refresh_interval: $("#widget-refresh-interval").value,
   };
   try {

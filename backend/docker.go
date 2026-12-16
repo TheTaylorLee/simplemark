@@ -29,7 +29,35 @@ type dockerProject struct {
 const defaultDockerLogLines = 1000
 const maxDockerLogLines = 10000
 
+var monitoringFlags = []string{
+	"widget_health", "widget_unhealthy_only",
+	"docker_stack_totals", "docker_running_count", "docker_high_usage", "docker_grand_totals",
+	"docker_log_highlight", "docker_log_whole", "docker_log_ansi", "docker_log_json",
+}
+
+type logKeyword struct {
+	Text  string `json:"text"`
+	Color string `json:"color"`
+}
+
 func validateDockerSettings(input Settings) error {
+	for _, key := range monitoringFlags {
+		if v, ok := input[key]; ok && v != "true" && v != "false" {
+			return fmt.Errorf("Invalid %s setting", key)
+		}
+	}
+	if raw, ok := input["docker_log_keywords"]; ok {
+		var rules []logKeyword
+		if json.Unmarshal([]byte(raw), &rules) != nil || rules == nil || len(rules) > 32 {
+			return errors.New("Provide up to 32 log keywords")
+		}
+		color := regexp.MustCompile("^#[0-9a-fA-F]{6}$")
+		for _, rule := range rules {
+			if strings.TrimSpace(rule.Text) == "" || len(rule.Text) > 256 || !color.MatchString(rule.Color) {
+				return errors.New("Invalid log keyword or color")
+			}
+		}
+	}
 	if value, ok := input["docker_enabled"]; ok && value != "true" && value != "false" {
 		return errors.New("Invalid Docker enabled setting")
 	}
@@ -188,20 +216,24 @@ func (config dockerDeployment) logs(ctx context.Context, id string, lines int) (
 }
 
 type dockerContainer struct {
-	ID               string `json:"id"`
-	Name             string `json:"name"`
-	Image            string `json:"image"`
-	State            string `json:"state"`
-	Status           string `json:"status"`
-	Project          string `json:"project,omitempty"`
-	Service          string `json:"service,omitempty"`
-	CPU              string `json:"cpu,omitempty"`
-	Memory           string `json:"memory,omitempty"`
-	StackRedeploy    bool   `json:"stackRedeploy,omitempty"`
-	Redeploy         bool   `json:"redeploy"`
-	WorkingDirectory string `json:"-"`
-	ConfigFiles      string `json:"-"`
-	OneOff           bool   `json:"oneOff,omitempty"`
+	ID               string   `json:"id"`
+	Name             string   `json:"name"`
+	Image            string   `json:"image"`
+	State            string   `json:"state"`
+	Status           string   `json:"status"`
+	Project          string   `json:"project,omitempty"`
+	Service          string   `json:"service,omitempty"`
+	HostCPUs         int      `json:"hostCPUs,omitempty"`
+	CPUPercent       *float64 `json:"cpuPercent,omitempty"`
+	MemoryBytes      *float64 `json:"memoryBytes,omitempty"`
+	MemoryPercent    *float64 `json:"memoryPercent,omitempty"`
+	CPU              string   `json:"cpu,omitempty"`
+	Memory           string   `json:"memory,omitempty"`
+	StackRedeploy    bool     `json:"stackRedeploy,omitempty"`
+	Redeploy         bool     `json:"redeploy"`
+	WorkingDirectory string   `json:"-"`
+	ConfigFiles      string   `json:"-"`
+	OneOff           bool     `json:"oneOff,omitempty"`
 }
 
 func (config dockerDeployment) containers(ctx context.Context) ([]dockerContainer, error) {
@@ -256,6 +288,32 @@ func markDockerStackRedeploys(containers []dockerContainer) {
 	}
 }
 
+// The daemon may see more CPUs than the Simplemark container is allowed to use.
+var dockerHostCapacity struct {
+	sync.Mutex
+	socket  string
+	cpus    int
+	expires time.Time
+}
+
+func (config dockerDeployment) hostCPUs(ctx context.Context) int {
+	cache := &dockerHostCapacity
+	cache.Lock()
+	defer cache.Unlock()
+	if cache.socket == config.socket && time.Now().Before(cache.expires) {
+		return cache.cpus
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	raw, _, err := config.run(ctx, "", "info", "--format", "{{.NCPU}}")
+	count, parseErr := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || parseErr != nil || count < 1 {
+		return 0
+	}
+	cache.socket, cache.cpus, cache.expires = config.socket, count, time.Now().Add(5*time.Minute)
+	return count
+}
+
 func (config dockerDeployment) stats(ctx context.Context, containers []dockerContainer) {
 	var ids []string
 	for _, container := range containers {
@@ -270,7 +328,8 @@ func (config dockerDeployment) stats(ctx context.Context, containers []dockerCon
 	if err != nil {
 		return
 	}
-	type sample struct{ ID, CPUPerc, MemUsage string }
+	hostCPUs := config.hostCPUs(ctx)
+	type sample struct{ ID, CPUPerc, MemUsage, MemPerc string }
 	samples := make(map[string]sample)
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	for {
@@ -282,8 +341,48 @@ func (config dockerDeployment) stats(ctx context.Context, containers []dockerCon
 	}
 	for index := range containers {
 		stat := samples[containers[index].ID]
-		containers[index].CPU, containers[index].Memory = stat.CPUPerc, stat.MemUsage
+		c := &containers[index]
+		c.CPU, c.Memory = stat.CPUPerc, stat.MemUsage
+		c.HostCPUs = hostCPUs
+		c.CPUPercent = dockerPercent(stat.CPUPerc)
+		c.MemoryPercent = dockerPercent(stat.MemPerc)
+		used, _, _ := strings.Cut(stat.MemUsage, "/")
+		c.MemoryBytes = dockerBytes(strings.TrimSpace(used))
 	}
+}
+
+func dockerPercent(raw string) *float64 {
+	value, ok := strings.CutSuffix(raw, "%")
+	if !ok {
+		return nil
+	}
+	n, err := strconv.ParseFloat(value, 64)
+	if err != nil || !(n >= 0 && n <= 1e9) {
+		return nil
+	}
+	return &n
+}
+
+var dockerSizePattern = regexp.MustCompile(`^([0-9]+[.]?[0-9]*) *([KMGTPE]?)i?B$`)
+
+func dockerBytes(raw string) *float64 {
+	parts := dockerSizePattern.FindStringSubmatch(raw)
+	if parts == nil {
+		return nil
+	}
+	n, err := strconv.ParseFloat(parts[1], 64)
+	if err != nil {
+		return nil
+	}
+	if parts[2] != "" {
+		for i := 0; i <= strings.Index("KMGTPE", parts[2]); i++ {
+			n *= 1024
+		}
+	}
+	if n > 1e24 {
+		return nil
+	}
+	return &n
 }
 
 type dockerJob struct {

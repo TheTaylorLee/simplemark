@@ -70,6 +70,9 @@
   every deployed service and replica against the same Compose source, prepare
   all images, and recheck mounts before recreating containers. Preserve replica
   counts and leave one-off containers out of stack redeploys.
+- Widget health uses explicit service status or the selected Docker container name with native health before running state. Automatically match unique case-insensitive widget and container names unless a container is pinned or service-only monitoring is selected. Share inventory across visible monitored widgets and search. Use muted text except for red Unhealthy and Stopped. Keep headerless widgets free of status labels.
+- Stack metrics and running counts share the existing one-line header. Overall totals belong only on the Docker page. Divide stack and overall CPU sums by the Docker host logical CPU count. Keep Docker’s per-container scale. Highlight individual metrics strictly above 50% when enabled.
+- Keep log rendering text-only, including JSON and ANSI content. Pause and Follow are independent. Preserve line numbers across severity filters and the existing log size and line limits.
 - The logs dialog shares its recent line count with Docker settings. Apply saves and reloads logs. Line numbers are optional for the current page session.
 - Container shells use Docker exec through a same-origin WebSocket protected by
   the app session and Docker opt-in. The shell picker accepts an executable

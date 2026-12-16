@@ -1,6 +1,9 @@
 # Changelog
 
 ## v2.6.0
+- Add optional widget health text and an unhealthy-only view with automatic Docker name matching, manual overrides and service-reported status.
+- Show optional running counts, stack and Docker page totals with CPU normalized to 100% of the host and subtle container usage highlights above 50%.
+- Add live Docker logs with search, level filters, highlighting, JSON expansion, ANSI colors, pause, follow, copy and download.
 - Remove the dark background from the default Simplemark icon. Existing installations using the default pick up the transparent SVG on sign-in.
 
 ## v2.5.0

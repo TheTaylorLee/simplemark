@@ -83,6 +83,20 @@
         <label class="settings-checkbox"><input id="docker-log-numbers" type="checkbox">Line numbers</label>
         <label class="settings-checkbox"><input id="docker-log-wrap" type="checkbox" checked>Wrap lines</label>
       </div>
+      <div class="log-tools">
+        <div class="docker-log-controls">
+          <input id="log-find" type="search" placeholder="Search logs" aria-label="Search logs">
+          <output id="log-matches"></output>
+          <button type="button" id="log-prev" aria-label="Previous match">↑</button>
+          <button type="button" id="log-next" aria-label="Next match">↓</button>
+          <button type="button" id="log-pause">Pause</button>
+          <label><input type="checkbox" id="log-follow" checked> Follow</label>
+          <label><input type="checkbox" id="log-highlight"> Highlight</label>
+          <button type="button" id="log-download">Download</button>
+        </div>
+        <div class="docker-log-controls" id="log-filters"></div>
+        <div role="status" id="log-message"></div>
+      </div>
       <pre id="docker-log-content" tabindex="0" aria-label="Container log entries"></pre>
     </form>
   </dialog>
@@ -391,7 +405,20 @@
           <p id="docker-configuration-status" class="settings-help" role="status" hidden></p>
         </section>
         <section>
+          <h3>Resource monitoring</h3>
+          <label class="widget-option-checkbox"><input type="checkbox" id="docker-stack-totals"> Show stack resource totals</label>
+          <label class="widget-option-checkbox"><input type="checkbox" id="docker-running-count"> Show running container count</label>
+          <label class="widget-option-checkbox"><input type="checkbox" id="docker-high-usage"> Highlight container CPU or memory above 50%</label>
+          <label class="widget-option-checkbox"><input type="checkbox" id="docker-grand-totals"> Show overall resource totals on Docker page</label>
+        </section>
+        <section>
           <h3>Logs</h3>
+          <label class="widget-option-checkbox"><input type="checkbox" id="docker-log-highlight"> Highlight log levels</label>
+          <label class="widget-option-checkbox"><input type="checkbox" id="docker-log-whole"> Tint entire lines</label>
+          <label class="widget-option-checkbox"><input type="checkbox" id="docker-log-ansi"> Show ANSI colors</label>
+          <label class="widget-option-checkbox"><input type="checkbox" id="docker-log-json"> Expand JSON entries by default</label>
+          <div id="log-keywords"></div>
+          <button id="add-log-keyword" type="button">Add keyword</button>
           <label>Recent log lines<input id="docker-log-lines" type="number" min="1" max="10000" step="1" required></label>
         </section>
       </div>
@@ -408,6 +435,12 @@
           <h3>Widget refresh</h3>
           <label>Refresh interval (seconds)<input id="widget-refresh-interval" type="number" min="1" max="3600" step="1" required></label>
           <p class="settings-help">Widgets refresh while this tab is focused.</p>
+        </section>
+        <section>
+          <h3>Health monitoring</h3>
+          <label class="widget-option-checkbox"><input type="checkbox" id="widget-health"> Show widget health status</label>
+          <label class="widget-option-checkbox"><input type="checkbox" id="widget-unhealthy-only"> Only show unhealthy or stopped statuses</label>
+          <p class="settings-help">Choose a container in the widget editor or use service-reported health.</p>
         </section>
         <section>
           <h3>Widget appearance</h3>

@@ -75,11 +75,13 @@ func TestBackupRoundTripRestoresSourceAuthentication(t *testing.T) {
 		state.Settings["bookmark_position"] = "bottom"
 		state.Settings["widget_refresh_interval"] = "30"
 		state.Settings["docker_enabled"] = "true"
+		state.Settings["widget_health"] = "true"
+		state.Settings["docker_stack_totals"] = "true"
 		state.Settings["docker_log_lines"] = "2500"
 		return saveWidgetConfigs(state, []WidgetConfig{
-			{ID: "test", Type: "customapi", Page: dockerWidgetPage, Options: map[string]string{"api_key": "service-secret"}},
+			{ID: "test", HealthContainer: "service", Type: "customapi", Page: dockerWidgetPage, Options: map[string]string{"api_key": "service-secret"}},
 			{ID: "shortcut", Type: "shortcut", Name: "Example", Href: "https://example.com", Options: map[string]string{"alignment": "right"}},
-			{ID: "stocks", Type: "stocks", Name: "Stocks", Width: 4, Height: 1, Fields: stockFields, Options: map[string]string{"symbol": "MSFT,AAPL", "api_key": "stock-secret", "refresh_minutes": "45", "color_percent": "true"}},
+			{ID: "stocks", Type: "stocks", HealthServiceOnly: true, Name: "Stocks", Width: 4, Height: 1, Fields: stockFields, Options: map[string]string{"symbol": "MSFT,AAPL", "api_key": "stock-secret", "refresh_minutes": "45", "color_percent": "true"}},
 		})
 	}); err != nil {
 		t.Fatal(err)
@@ -171,6 +173,8 @@ func TestBackupRoundTripRestoresSourceAuthentication(t *testing.T) {
 		"appearance_radius":       "20",
 		"appearance_depth":        "75",
 		"folder_monochrome_color": "#0099ff",
+		"widget_health":           "true",
+		"docker_stack_totals":     "true",
 		"docker_log_lines":        "2500",
 		"docker_enabled":          "true",
 	}) {
@@ -190,7 +194,7 @@ func TestBackupRoundTripRestoresSourceAuthentication(t *testing.T) {
 	}
 	loginTestCredentials(t, "source-login", "source-password")
 	widgets, err := widgetConfigs(appStore.Snapshot())
-	if err != nil || len(widgets) != 3 || widgets[0].Options["api_key"] != "service-secret" {
+	if err != nil || len(widgets) != 3 || !widgets[2].HealthServiceOnly || widgets[0].HealthContainer != "service" || widgets[0].Options["api_key"] != "service-secret" {
 		t.Fatalf("restored credentials could not be decrypted: %v", err)
 	}
 	if err := validateWidgetConfig(widgets[2]); err != nil {
