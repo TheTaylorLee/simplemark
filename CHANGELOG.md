@@ -1,6 +1,7 @@
 # Changelog
 
 ## v2.7.0
+- Give Docker containers more room on mobile and keep stacked widget areas from overlapping.
 - Show the current temperature for today and let each Weather widget refresh every 15 minutes by default or at a custom interval.
 - Add Host CPU and Host Memory widgets with themed icons, percentage bars and optional Total, Used and Free fields.
 
