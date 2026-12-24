@@ -306,8 +306,7 @@ function renderWidgets() {
   const pageWidgets = widgets
     .filter(widget => widget.page === page)
     .sort((a, b) => a.sortOrder - b.sortOrder);
-  if ($("#docker-page").hidden) renderSectionToggle(page);
-  else updateDockerStackToggle();
+  renderSectionToggle(page);
   const leftList = $("#left-widget-list");
   const rightList = $("#right-widget-list");
   const bottomList = $("#bottom-widget-list");
@@ -346,19 +345,19 @@ function renderWidgets() {
 }
 
 function renderSectionToggle(page = activeWidgetPage) {
-  if (!updatingAllSections && collapseAllSectionsNextByPage.has(page)) {
-    rememberUniformSectionState(page);
-  }
-  const collapseAllSectionsNext = collapseAllSectionsNextByPage.get(page) ?? true;
+  const targets = sectionTargets(page);
+  if (!updatingAllSections) rememberUniformSectionState(page, targets);
+  const action = (collapseAllSectionsNextByPage.get(page) ?? true) ? "Collapse" : "Expand";
   const includeFolders = bookmarkFoldersIncluded(page);
-  const label = `${collapseAllSectionsNext ? "Collapse" : "Expand"} all ${includeFolders ? "sections and bookmark folders" : "sections"}`;
-  const disabled = updatingAllSections || (!widgets.some(widget => widget.type === "section" && widget.page === page) &&
-    !(includeFolders && nodes.some(node => node.kind === "folder")));
+  const scope = targets.stacks.length ? (targets.sections.length ? "stacks and sections" : "stacks") :
+    includeFolders ? "sections and bookmark folders" : "sections";
+  const label = `${action} all ${scope}`;
+  const disabled = updatingAllSections || targets.empty;
   const button = $("#sections-toggle-button");
   button.setAttribute("aria-label", label);
-  button.title = includeFolders ? "Expand/collapse all sections and bookmark folders" : "expand/collapse all sections";
+  button.title = targets.stacks.length ? label : includeFolders ? "Expand/collapse all sections and bookmark folders" : "expand/collapse all sections";
   button.disabled = disabled;
-  $("#sections-menu-button").textContent = label;
+  $("#sections-menu-button").textContent = action;
   $("#sections-menu-button").disabled = disabled;
 }
 
@@ -366,23 +365,31 @@ function bookmarkFoldersIncluded(page) {
   return page === 0 && settings.toggle_bookmark_folders === "true";
 }
 
-function rememberUniformSectionState(page) {
+function sectionTargets(page) {
   const sections = widgets.filter(widget => widget.type === "section" && widget.page === page);
   const folders = bookmarkFoldersIncluded(page) ? nodes.filter(node => node.kind === "folder") : [];
-  if (!sections.length && !folders.length) return;
-  if (sections.every(section => Boolean(section.collapsed)) && folders.every(folder => !expandedFolders.has(folder.id))) {
-    collapseAllSectionsNextByPage.set(page, false);
-  } else if (sections.every(section => !section.collapsed) && folders.every(folder => expandedFolders.has(folder.id))) {
-    collapseAllSectionsNextByPage.set(page, true);
-  }
+  const stacks = page === DOCKER_WIDGET_PAGE ? dockerStackGroups() : [];
+  return {sections, folders, stacks, empty: !sections.length && !folders.length && !stacks.length};
+}
+
+function rememberUniformSectionState(page, targets = sectionTargets(page)) {
+  if (targets.empty) return;
+  const {sections, folders, stacks} = targets;
+  const open = [
+    ...sections.map(section => !section.collapsed),
+    ...folders.map(folder => expandedFolders.has(folder.id)),
+    ...stacks.map(stack => stack.open),
+  ];
+  if (open.every(value => value === open[0])) collapseAllSectionsNextByPage.set(page, open[0]);
 }
 
 async function toggleAllWidgetSections(page = activeWidgetPage) {
   if (updatingAllSections) return;
+  const targets = sectionTargets(page);
+  if (targets.empty) return;
+  rememberUniformSectionState(page, targets);
   const collapse = collapseAllSectionsNextByPage.get(page) ?? true;
-  const sections = widgets.filter(widget => widget.type === "section" && widget.page === page);
-  const folders = bookmarkFoldersIncluded(page) ? nodes.filter(node => node.kind === "folder") : [];
-  if (!sections.length && !folders.length) return;
+  const {sections, folders} = targets;
   updatingAllSections = true;
   renderSectionToggle(page);
   try {
@@ -391,6 +398,7 @@ async function toggleAllWidgetSections(page = activeWidgetPage) {
         await updateWidget({...section, collapsed: collapse}, false);
       }
     }
+    if (page === DOCKER_WIDGET_PAGE) setDockerStacksOpen(!collapse);
     for (const folder of folders) {
       if (collapse) expandedFolders.delete(folder.id);
       else expandedFolders.add(folder.id);
@@ -3012,8 +3020,7 @@ $("#sections-toggle-button").onclick = togglePageSections;
 $("#sections-menu-button").onclick = togglePageSections;
 
 function togglePageSections() {
-  if ($("#docker-page").hidden) return toggleAllWidgetSections();
-  toggleDockerStacks();
+  return toggleAllWidgetSections(selectedWidgetPage());
 }
 
 function openAddMenu() {

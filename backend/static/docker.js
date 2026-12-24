@@ -281,32 +281,19 @@ function dockerStackGroups() {
 
 function resetDockerStackState() {
   dockerExpandedProjects.clear();
-  for (const group of dockerStackGroups()) group.open = false;
+  setDockerStacksOpen(false);
 }
 
 function updateDockerStackToggle() {
-  if ($("#docker-page").hidden) return;
-  const groups = dockerStackGroups();
-  const label = groups.some(group => group.open) ?
-    "Collapse all stacks" : "Expand all stacks";
-  const toggle = $("#sections-toggle-button");
-  const menuToggle = $("#sections-menu-button");
-  toggle.disabled = groups.length === 0;
-  toggle.setAttribute("aria-label", label);
-  toggle.title = label;
-  menuToggle.disabled = toggle.disabled;
-  menuToggle.textContent = label;
+  if (!$("#docker-page").hidden) renderSectionToggle(DOCKER_WIDGET_PAGE);
 }
 
-function toggleDockerStacks() {
-  const groups = dockerStackGroups();
-  const expand = groups.every(group => !group.open);
-  for (const group of groups) {
-    if (expand) dockerExpandedProjects.add(group.dataset.project);
+function setDockerStacksOpen(open) {
+  for (const group of dockerStackGroups()) {
+    if (open) dockerExpandedProjects.add(group.dataset.project);
     else dockerExpandedProjects.delete(group.dataset.project);
-    group.open = expand;
+    group.open = open;
   }
-  updateDockerStackToggle();
 }
 
 function dockerControlsActive() {

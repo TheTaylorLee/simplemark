@@ -806,7 +806,7 @@ test("section toggle persists the current page and switches its next action", as
       {id: "elsewhere", type: "section", page: 1},
       {id: "widget", type: "shortcut", page: 0},
     ],
-    settings: {}, activeWidgetPage: 0, collapseAllSectionsNextByPage: new Map(), updatingAllSections: false,
+    settings: {}, activeWidgetPage: 0, DOCKER_WIDGET_PAGE: 5, collapseAllSectionsNextByPage: new Map(), updatingAllSections: false,
     updateWidget: async (section, shouldRender) => {
       changes.push([section.id, section.collapsed, shouldRender]);
       context.widgets = context.widgets.map(widget => widget.id === section.id ? section : widget);
@@ -833,7 +833,7 @@ test("section toggle persists the current page and switches its next action", as
   await context.toggleAllWidgetSections();
   assert.deepEqual(changes.slice(2), [["one", false, false], ["two", false, false]]);
   assert.equal(context.widgets[2].collapsed, true);
-  assert.equal(elements["#sections-menu-button"].textContent, "Collapse all sections");
+  assert.equal(elements["#sections-menu-button"].textContent, "Collapse");
   context.activeWidgetPage = 1;
   context.renderSectionToggle();
   assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Expand all sections");
@@ -853,7 +853,7 @@ test("section toggle reports partial failures and keeps the failed action availa
   const context = {
     $: selector => elements[selector],
     widgets: [{id: "one", type: "section", page: 0}, {id: "two", type: "section", page: 0}],
-    settings: {}, activeWidgetPage: 0, collapseAllSectionsNextByPage: new Map(), updatingAllSections: false,
+    settings: {}, activeWidgetPage: 0, DOCKER_WIDGET_PAGE: 5, collapseAllSectionsNextByPage: new Map(), updatingAllSections: false,
     updateWidget: async section => {
       if (section.id === "two") throw new Error("Update failed");
       context.widgets = context.widgets.map(widget => widget.id === section.id ? section : widget);
@@ -882,7 +882,7 @@ test("page changes during a section update retain each page's action", async () 
   const context = {
     $: selector => elements[selector],
     widgets: [{id: "one", type: "section", page: 0}, {id: "two", type: "section", page: 1}],
-    settings: {}, activeWidgetPage: 0, collapseAllSectionsNextByPage: new Map(), updatingAllSections: false,
+    settings: {}, activeWidgetPage: 0, DOCKER_WIDGET_PAGE: 5, collapseAllSectionsNextByPage: new Map(), updatingAllSections: false,
     updateWidget: section => new Promise(resolve => {
       finishUpdate = () => {
         context.widgets = context.widgets.map(widget => widget.id === section.id ? section : widget);
@@ -935,9 +935,9 @@ test("individual section toggles update the page action when all sections agree"
   vm.createContext(context);
   vm.runInContext(source.slice(start, end) + source.slice(sectionStart, sectionEnd), context);
   context.renderSectionToggle();
-  assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Collapse all sections");
+  assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Expand all sections");
   await context.renderWidgetSection(context.widgets[0], context.widgets).children[0].children[0].onclick();
-  assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Collapse all sections");
+  assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Expand all sections");
   await context.renderWidgetSection(context.widgets[1], context.widgets).children[0].children[0].onclick();
   assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Collapse all sections");
   await context.renderWidgetSection(context.widgets[0], context.widgets).children[0].children[0].onclick();
@@ -967,7 +967,7 @@ test("the optional Home toggle expands all bookmark folders while manual navigat
       {id: 6, parentId: 3, kind: "bookmark"},
     ],
     expandedFolders: new Set([1]),
-    activeWidgetPage: 0, collapseAllSectionsNextByPage: new Map(), updatingAllSections: false,
+    activeWidgetPage: 0, DOCKER_WIDGET_PAGE: 5, collapseAllSectionsNextByPage: new Map(), updatingAllSections: false,
     childrenOf: parent => context.nodes.filter(node => node.parentId === parent),
     render: () => context.renderSectionToggle(),
     updateWidget: async () => { throw new Error("Unexpected section update"); },
@@ -980,7 +980,7 @@ test("the optional Home toggle expands all bookmark folders while manual navigat
   context.settings.toggle_bookmark_folders = "true";
   context.renderSectionToggle();
   assert.equal(elements["#sections-toggle-button"].disabled, false);
-  assert.equal(elements["#sections-menu-button"].textContent, "Collapse all sections and bookmark folders");
+  assert.equal(elements["#sections-menu-button"].textContent, "Collapse");
   await context.toggleAllWidgetSections();
   assert.equal(context.expandedFolders.size, 0);
   assert.equal(elements["#sections-toggle-button"].attributes["aria-label"], "Expand all sections and bookmark folders");
@@ -1078,7 +1078,7 @@ test("section toggle includes folders only when enabled and retains them on sect
     $: selector => elements[selector], settings: {toggle_bookmark_folders: "false"},
     nodes: [{id: 1, kind: "folder"}], expandedFolders: new Set([1]),
     widgets: [{id: "section", type: "section", page: 0}],
-    activeWidgetPage: 0, collapseAllSectionsNextByPage: new Map(), updatingAllSections: false,
+    activeWidgetPage: 0, DOCKER_WIDGET_PAGE: 5, collapseAllSectionsNextByPage: new Map(), updatingAllSections: false,
     updateWidget: async section => {
       if (fail) throw new Error("Update failed");
       context.widgets = [section];
@@ -1968,4 +1968,68 @@ test("host widgets show a percentage bar even without selected fields", () => {
     assert.equal(bar.value, usagePercent);
     assert.equal(label.textContent, `${usagePercent}%`);
   }
+});
+
+test("Docker toggles both widget columns and stacks together without changing Home", async () => {
+  const app = fs.readFileSync(path.join(__dirname, "static", "app.js"), "utf8");
+  const docker = fs.readFileSync(path.join(__dirname, "static", "docker.js"), "utf8");
+  const menu = new Element();
+  const groups = [{dataset: {project: "api"}, open: false}];
+  const elements = {
+    "#sections-menu-button": menu, "#sections-toggle-button": new Element(),
+    "#docker-page": {hidden: false}, "#docker-containers": {querySelectorAll: () => groups},
+  };
+  const context = {
+    $: selector => elements[selector], DOCKER_WIDGET_PAGE: 5, activeWidgetPage: 0,
+    settings: {toggle_bookmark_folders: "true"}, nodes: [{kind: "folder", id: 1}],
+    expandedFolders: new Set([1]), dockerExpandedProjects: new Set(),
+    collapseAllSectionsNextByPage: new Map(), updatingAllSections: false,
+    widgets: [
+      {id: "left", page: 5, type: "section", side: "left", collapsed: true},
+      {id: "right", page: 5, type: "section", side: "right", collapsed: true},
+      {id: "home", page: 0, type: "section", collapsed: false},
+    ],
+    updateWidget: async section => Object.assign(context.widgets.find(w => w.id === section.id), section),
+    render: () => context.renderSectionToggle(context.selectedWidgetPage()),
+    alert: message => { throw new Error(message); },
+  };
+  vm.createContext(context);
+  vm.runInContext([
+    app.slice(app.indexOf("function selectedWidgetPage("), app.indexOf("function setActiveWidgetPage(")),
+    app.slice(app.indexOf("function renderSectionToggle("), app.indexOf("function renderWidgetColumn(")),
+    app.slice(app.indexOf("function togglePageSections("), app.indexOf("function openAddMenu(")),
+    docker.slice(docker.indexOf("function dockerStackGroups("), docker.indexOf("function dockerControlsActive(")),
+  ].join("\n"), context);
+  context.render();
+  assert.equal(menu.textContent, "Expand");
+  await context.togglePageSections();
+  assert.deepEqual(context.widgets.map(w => w.collapsed), [false, false, false]);
+  assert.equal(groups[0].open, true);
+  assert.equal(context.dockerExpandedProjects.has("api"), true);
+  assert.equal(menu.textContent, "Collapse");
+  await context.togglePageSections();
+  assert.deepEqual(context.widgets.map(w => w.collapsed), [true, true, false]);
+  assert.equal(groups[0].open, false);
+  assert.equal(context.dockerExpandedProjects.size, 0);
+  assert.equal(context.expandedFolders.has(1), true);
+  groups.length = 0;
+  context.updateDockerStackToggle();
+  assert.equal(menu.disabled, false);
+  await context.togglePageSections();
+  assert.deepEqual(context.widgets.map(w => w.collapsed), [false, false, false]);
+  context.widgets = [];
+  context.updateDockerStackToggle();
+  assert.equal(menu.disabled, true);
+  groups.push({dataset: {project: "db"}, open: false});
+  context.updateDockerStackToggle();
+  assert.equal(menu.textContent, "Expand");
+  await context.togglePageSections();
+  assert.equal(groups[0].open, true);
+  groups[0].open = false;
+  context.updateDockerStackToggle();
+  assert.equal(menu.textContent, "Expand");
+  elements["#docker-page"].hidden = true;
+  context.render();
+  context.updateDockerStackToggle();
+  assert.equal(menu.textContent, "Collapse");
 });
