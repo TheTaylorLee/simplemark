@@ -1366,12 +1366,8 @@ details[open] > .stack-metrics::before { content: "▾"; }
   }
   .docker-button { grid-area: docker; }
   .docker-active .topbar:has(.docker-button:not([hidden])) {
-    grid-template-columns: 34px 34px minmax(0, 1fr) 84px;
+    grid-template-columns: 34px 34px minmax(0, 1fr) 38px;
   }
-  .docker-active .header-actions #add-button:not([hidden]) { display: grid; }
-  .docker-active #add-menu-button,
-  .docker-active .header-actions #sections-toggle-button { display: none; }
-  .docker-active #sections-menu-button:not([hidden]) { display: block; }
 }
 
 [data-appearance-theme="glass"] {
