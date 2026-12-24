@@ -1,6 +1,7 @@
 # Changelog
 
 ## v2.7.0
+- Toggle Docker stacks and widget sections together and show Expand or Collapse in every page’s overflow menu.
 - Move Add item into the three-dot menu on the mobile Docker page.
 - Give Docker containers more room on mobile and keep stacked widget areas from overlapping.
 - Show the current temperature for today and let each Weather widget refresh every 15 minutes by default or at a custom interval.

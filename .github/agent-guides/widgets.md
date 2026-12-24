@@ -28,7 +28,10 @@
   section, including through its page editor, moves its contents, while deletion
   can retain or remove those items.
   The header toggle collapses or expands all sections on the current page,
-  tracks its next action per page, and starts with collapse on page load.
+  includes Docker stacks on the Docker page, and includes bookmark folders only
+  on Home when enabled. Show Expand when everything is closed and Collapse
+  when everything is open. Mixed states retain the page’s last action choice,
+  defaulting to Collapse. Use only the action verb in the overflow menu.
   Section icons use custom image uploads and can be cleared; retain support for
   previously saved symbol icons. Sections occupy rows separate from widgets and
   shortcuts; consecutive sections may share a row when their widths permit.
